@@ -28,6 +28,7 @@ pub enum Kind {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Var {
     /// The value, symbolic: names defined when it was defined are put in, others are free.
+    #[serde(with = "stored")]
     pub expr: Expr,
     /// As written, for @x and for the formula in steps.
     pub ast: Option<Ast>,
@@ -35,6 +36,163 @@ pub struct Var {
     pub unit: Option<UnitExpr>,
     /// The boundary of an inequality: x ≤ this.
     pub rel: Option<Rel>,
+}
+
+/// How a definition's value travels in the worksheet's state, which goes to the engine and back for every line: a
+/// vector or matrix of plain numbers of one unit (samples, element definitions) as its shape and the numbers in
+/// one byte string, anything else as the expression. Reading a byte string is a loop over its bytes, where an
+/// expression is a map per element; a 496×33 matrix of numbers is read about ten times faster.
+mod stored {
+    use serde::de::{self, Deserializer, SeqAccess, Visitor};
+    use serde::ser::Serializer;
+    use serde::{Deserialize, Serialize};
+
+    use crate::dim::Dim;
+    use crate::expr::{Expr, Val};
+    use crate::num::{Num, Rat};
+
+    /// A vector (`cols` 0) or matrix of numbers of one dimension, row by row: per number a tag and its bytes,
+    /// little-endian – 0 and an i64 for a whole number, 1 and an f64 for a float, 2 and two i128 for a fraction.
+    #[derive(Serialize, Deserialize)]
+    struct Packed {
+        rows: u32,
+        cols: u32,
+        #[serde(default, skip_serializing_if = "Dim::is_one")]
+        d: Dim,
+        nums: Bytes,
+    }
+
+    #[derive(Serialize)]
+    enum Out<'a> {
+        E(&'a Expr),
+        P(Packed),
+    }
+
+    #[derive(Deserialize)]
+    enum In {
+        E(Expr),
+        P(Packed),
+    }
+
+    pub fn serialize<S: Serializer>(e: &Expr, s: S) -> Result<S::Ok, S::Error> {
+        match pack(e) {
+            Some(p) => Out::P(p).serialize(s),
+            None => Out::E(e).serialize(s),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Expr, D::Error> {
+        match In::deserialize(d)? {
+            In::E(e) => Ok(e),
+            In::P(p) => unpack(p).ok_or_else(|| de::Error::custom("a packed array that doesn't fit its shape")),
+        }
+    }
+
+    /// The array's numbers packed, None for anything else: other expressions, a number with a unit or spelling of
+    /// its own (kept as written), numbers of different dimensions, a ragged matrix.
+    fn pack(e: &Expr) -> Option<Packed> {
+        let (rows, cols, cells): (usize, usize, Vec<&Expr>) = match e {
+            Expr::Vector(v) => (v.len(), 0, v.iter().collect()),
+            Expr::Matrix(rs) => {
+                let cols = rs.first()?.len();
+                if cols == 0 || rs.iter().any(|r| r.len() != cols) { return None; }
+                (rs.len(), cols, rs.iter().flatten().collect())
+            }
+            _ => return None,
+        };
+        let d = match cells.first()? { Expr::C(v) => v.d.clone(), _ => return None };
+        let mut nums = Vec::with_capacity(cells.len() * 9);
+        for c in cells {
+            let Expr::C(Val { v, d: cd, u: None, raw: None }) = c else { return None };
+            if *cd != d { return None; }
+            match v {
+                Num::R(r) if r.is_int() && i64::try_from(r.numer()).is_ok() => {
+                    nums.push(0);
+                    nums.extend_from_slice(&(r.numer() as i64).to_le_bytes());
+                }
+                Num::F(x) => {
+                    nums.push(1);
+                    nums.extend_from_slice(&x.to_le_bytes());
+                }
+                Num::R(r) => {
+                    nums.push(2);
+                    nums.extend_from_slice(&r.numer().to_le_bytes());
+                    nums.extend_from_slice(&r.denom().to_le_bytes());
+                }
+            }
+        }
+        Some(Packed { rows: u32::try_from(rows).ok()?, cols: u32::try_from(cols).ok()?, d, nums: Bytes(nums) })
+    }
+
+    fn unpack(p: Packed) -> Option<Expr> {
+        let mut at = 0;
+        let bytes = &p.nums.0;
+        let mut take = |n: usize| -> Option<&[u8]> {
+            let s = bytes.get(at..at + n)?;
+            at += n;
+            Some(s)
+        };
+        let count = (p.rows as usize).checked_mul((p.cols as usize).max(1))?;
+        let mut cells = Vec::with_capacity(count);
+        for _ in 0..count {
+            let v = match take(1)?[0] {
+                0 => Num::R(Rat::int(i64::from_le_bytes(take(8)?.try_into().ok()?).into())),
+                1 => Num::F(f64::from_le_bytes(take(8)?.try_into().ok()?)),
+                2 => {
+                    let n = i128::from_le_bytes(take(16)?.try_into().ok()?);
+                    let d = i128::from_le_bytes(take(16)?.try_into().ok()?);
+                    Num::R(Rat::new(n, d)?)
+                }
+                _ => return None,
+            };
+            cells.push(Expr::C(Val { v, d: p.d.clone(), u: None, raw: None }));
+        }
+        if at != bytes.len() { return None; }
+        Some(if p.cols == 0 {
+            Expr::Vector(cells)
+        } else {
+            let cols = p.cols as usize;
+            let mut rows = Vec::with_capacity(p.rows as usize);
+            let mut cells = cells.into_iter();
+            for _ in 0..p.rows {
+                rows.push(cells.by_ref().take(cols).collect());
+            }
+            Expr::Matrix(rows)
+        })
+    }
+
+    /// Bytes as one byte string (CBOR's), not an array of numbers.
+    struct Bytes(Vec<u8>);
+
+    impl Serialize for Bytes {
+        fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            s.serialize_bytes(&self.0)
+        }
+    }
+
+    impl<'de> Deserialize<'de> for Bytes {
+        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Bytes, D::Error> {
+            struct V;
+            impl<'de> Visitor<'de> for V {
+                type Value = Bytes;
+                fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                    f.write_str("bytes")
+                }
+                fn visit_bytes<E: de::Error>(self, b: &[u8]) -> Result<Bytes, E> {
+                    Ok(Bytes(b.to_vec()))
+                }
+                fn visit_byte_buf<E: de::Error>(self, b: Vec<u8>) -> Result<Bytes, E> {
+                    Ok(Bytes(b))
+                }
+                fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> Result<Bytes, A::Error> {
+                    let mut out = Vec::with_capacity(a.size_hint().unwrap_or(0));
+                    while let Some(b) = a.next_element()? { out.push(b); }
+                    Ok(Bytes(out))
+                }
+            }
+            d.deserialize_byte_buf(V)
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
