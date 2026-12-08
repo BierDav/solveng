@@ -729,8 +729,8 @@ impl<'a> Sheet<'a> {
     }
 
     /// A symbolic result keeps every unknown complex. Where magnitudes and complex parts become simpler for real
-    /// unknowns, the real result follows with the fewest real names it needs: `abs(1 + e^(i x))^2 = 2 cos(x) + 2 for
-    /// x ∈ ℝ`. `-> assume(x in RR)` asks for the real result alone.
+    /// unknowns, both show as cases: the real result if the fewest real names it needs are real, the general one
+    /// otherwise. `-> assume(x in RR)` asks for the real result alone.
     fn with_real_path(&self, e: &Expr, m: String, cfg: &Cfg) -> String {
         let projection = |x: &Expr| matches!(x, Expr::F(Func::Abs | Func::Re | Func::Im | Func::Conj, _));
         if matches!(e, Expr::Cmp(..)) || !e.contains(&projection) || e.contains(&linalg::is_array) || e.size() > 512 { return m; }
@@ -747,7 +747,7 @@ impl<'a> Sheet<'a> {
         }
         let r = self.r(cfg, true);
         let condition = names.iter().map(|n| format!("{} in RR", name(n))).collect::<Vec<_>>().join(" and ");
-        format!("{m} = {} quad \"for\" {condition}", r.expr(&target).0)
+        crate::render::cases(vec![(r.expr(&target).0, condition), (m, "\"1\"".into())])
     }
 
     /// The result after the equation as written: = or -> and the markup.

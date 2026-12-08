@@ -400,9 +400,9 @@ name already has a symbolic definition, assume its free scalar names instead.
 Without assumptions, equations may show `true for a in RR and b in RR`: a
 sufficient condition, not an exhaustive description of all solutions. This
 automatic check considers up to sixteen names in expressions of size at most 512.
-Expressions with `abs`, `Re`, `Im` or `conj` likewise show the general result and, where it is simpler, the result
-for real names, with the fewest names it needs: `$abs(1 + #e^(#i x))^2 ->$` is
-|1 + e^(ix)|² = 2 cos(x) + 2 for x ∈ ℝ. With `assume`, only the real result shows.
+Expressions with `abs`, `Re`, `Im` or `conj` whose result is simpler for real names show both as cases: the real
+result if the fewest names it needs are real, the general one otherwise. `$abs(1 + #e^(#i x))^2 ->$` is
+2 cos(x) + 2 if x ∈ ℝ, |1 + e^(ix)|² otherwise. With `assume`, only the real result shows.
 
 ```typ
 #import "@preview/solveng:3.0.0": *

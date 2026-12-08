@@ -17,7 +17,7 @@ fn function(name: &str) -> String {
     if typst_operator(name) || matches!(name, "norm" | "at") || crate::builtins::builtin(name).is_none() { name.into() } else { format!("op({})", format::q(name)) }
 }
 
-fn cases(branches: Vec<(String, String)>) -> String {
+pub(crate) fn cases(branches: Vec<(String, String)>) -> String {
     format!("cases({})", branches.into_iter().map(|(value, condition)| {
         if condition == "\"1\"" { format!("{value} & upright(\"otherwise\")") }
         else { format!("{value} & upright(\"if\") {condition}") }
