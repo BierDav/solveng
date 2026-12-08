@@ -117,9 +117,15 @@ impl Env {
         self.bind_with_units(e, keep, &Units::default())
     }
     pub fn bind_with_units(&self, e: &Expr, keep: &BTreeSet<String>, units: &Units) -> Result<Expr, String> {
-        self.bind_(e, keep, &mut vec![], units)
+        self.bind_(e, keep, &mut vec![], units, true)
     }
-    fn bind_(&self, e: &Expr, keep: &BTreeSet<String>, path: &mut Vec<String>, units: &Units) -> Result<Expr, String> {
+    /// As [`Env::bind_with_units`], but sums stay sums, with their terms bound: for an expression that is
+    /// calculated directly for many values of the names in `keep` (the elements of `x[i] := …`), where expanding a
+    /// short sum symbolically, with those names unknown, only costs time.
+    pub fn bind_keeping_sums(&self, e: &Expr, keep: &BTreeSet<String>, units: &Units) -> Result<Expr, String> {
+        self.bind_(e, keep, &mut vec![], units, false)
+    }
+    fn bind_(&self, e: &Expr, keep: &BTreeSet<String>, path: &mut Vec<String>, units: &Units, sums: bool) -> Result<Expr, String> {
         Ok(match e {
             Expr::Sym(n) if !keep.contains(n) => match self.vars.get(n) {
                 Some(v) => {
@@ -127,14 +133,14 @@ impl Env {
                         return Err(format!("'{n}' is defined by itself ({} → {n})", path.join(" → ")));
                     }
                     path.push(n.clone());
-                    let r = self.bind_(&v.expr, keep, path, units)?;
+                    let r = self.bind_(&v.expr, keep, path, units, sums)?;
                     path.pop();
                     r
                 }
                 None => e.clone(),
             },
             Expr::Call(n, args) => {
-                let args = args.iter().map(|a| self.bind_(a, keep, path, units)).collect::<Result<Vec<_>, _>>()?;
+                let args = args.iter().map(|a| self.bind_(a, keep, path, units, sums)).collect::<Result<Vec<_>, _>>()?;
                 if self.funs.contains_key(n) {
                     if path.contains(n) {
                         return Err(format!("'{n}' is defined by itself ({} → {n})", path.join(" → ")));
@@ -142,7 +148,7 @@ impl Env {
                     path.push(n.clone());
                     let lower = Lower::new(self, units);
                     let expanded = lower.apply(n, args)?;
-                    let result = self.bind_(&expanded, keep, path, units)?;
+                    let result = self.bind_(&expanded, keep, path, units, sums)?;
                     path.pop();
                     result
                 } else if self.vars.contains_key(n) {
@@ -154,47 +160,48 @@ impl Env {
             Expr::Numerical(op, vars, args) => {
                 let mut local = keep.clone();
                 local.extend(vars.iter().cloned());
-                let mut values = vec![self.bind_(&args[0], &local, path, units)?];
-                values.extend(args[1..].iter().map(|a| self.bind_(a, keep, path, units)).collect::<Result<Vec<_>,_>>()?);
+                let mut values = vec![self.bind_(&args[0], &local, path, units, sums)?];
+                values.extend(args[1..].iter().map(|a| self.bind_(a, keep, path, units, sums)).collect::<Result<Vec<_>,_>>()?);
                 Expr::Numerical(*op, vars.clone(), values)
             }
             Expr::Antiderivative(body, var, by) => {
                 let mut local = keep.clone();
                 local.insert(var.clone());
-                crate::calculus::antiderivative_at(self.bind_(body, &local, path, units)?, var.clone(), self.bind_(by, keep, path, units)?)
+                crate::calculus::antiderivative_at(self.bind_(body, &local, path, units, sums)?, var.clone(), self.bind_(by, keep, path, units, sums)?)
             }
             Expr::InverseLaplace(body, var, by) => {
                 let mut local = keep.clone();
                 local.insert(var.clone());
-                Expr::InverseLaplace(Box::new(self.bind_(body, &local, path, units)?), var.clone(), Box::new(self.bind_(by, keep, path, units)?))
+                Expr::InverseLaplace(Box::new(self.bind_(body, &local, path, units, sums)?), var.clone(), Box::new(self.bind_(by, keep, path, units, sums)?))
             }
             Expr::Subs(body, var, by) => {
                 let mut local = keep.clone();
                 local.insert(var.clone());
-                let body = self.bind_(body, &local, path, units)?;
-                let by = self.bind_(by, keep, path, units)?;
+                let body = self.bind_(body, &local, path, units, sums)?;
+                let by = self.bind_(by, keep, path, units, sums)?;
                 simp(&Expr::Subs(Box::new(body), var.clone(), Box::new(by)))
             }
             Expr::Derivative(body, var) => {
                 let mut local = keep.clone();
                 local.insert(var.clone());
-                let body = self.bind_(body, &local, path, units)?;
+                let body = self.bind_(body, &local, path, units, sums)?;
                 body.diff(var)
             }
             Expr::Sum(body, var, lo, hi) => {
                 let mut local = keep.clone();
                 local.insert(var.clone());
-                crate::calculus::sum(self.bind_(body, &local, path, units)?, var.clone(), self.bind_(lo, keep, path, units)?, self.bind_(hi, keep, path, units)?)
+                let (body, lo, hi) = (self.bind_(body, &local, path, units, sums)?, self.bind_(lo, keep, path, units, sums)?, self.bind_(hi, keep, path, units, sums)?);
+                if sums { crate::calculus::sum(body, var.clone(), lo, hi) } else { Expr::Sum(Box::new(body), var.clone(), Box::new(lo), Box::new(hi)) }
             }
             Expr::Integral(body, var, lo, hi) => {
                 let mut local = keep.clone();
                 local.insert(var.clone());
-                crate::calculus::integral(self.bind_(body, &local, path, units)?, var.clone(), self.bind_(lo, keep, path, units)?, self.bind_(hi, keep, path, units)?)
+                crate::calculus::integral(self.bind_(body, &local, path, units, sums)?, var.clone(), self.bind_(lo, keep, path, units, sums)?, self.bind_(hi, keep, path, units, sums)?)
             }
             Expr::Sym(_) | Expr::C(_) | Expr::Pi | Expr::E | Expr::I => e.clone(),
             _ => {
                 let mut err = None;
-                let r = e.map(&mut |c| match self.bind_(c, keep, path, units) {
+                let r = e.map(&mut |c| match self.bind_(c, keep, path, units, sums) {
                     Ok(x) => x,
                     Err(m) => {
                         err.get_or_insert(m);
@@ -220,18 +227,21 @@ pub struct Lower<'a> {
     pub inferred: BTreeMap<String, ParamType>,
     /// Known values put in (false: names stay, for showing a formula).
     pub bind: bool,
+    /// Sums expanded where they're short (false: kept, see [`Env::bind_keeping_sums`]).
+    pub expand_sums: bool,
     /// Inside arrow(…): an operation on numbers given an array is taken element by element there, not a problem.
     elementwise: bool,
 }
 
 impl<'a> Lower<'a> {
     pub fn new(env: &'a Env, units: &'a Units) -> Lower<'a> {
-        Lower { env, units, params: BTreeSet::new(), inferred: BTreeMap::new(), bind: true, elementwise: false }
+        Lower { env, units, params: BTreeSet::new(), inferred: BTreeMap::new(), bind: true, expand_sums: true, elementwise: false }
     }
 
     pub fn expr(&mut self, a: &Ast) -> Result<Expr, String> {
         let e = self.raw(a)?;
-        if self.bind { self.env.bind_with_units(&e, &self.params, self.units) } else { Ok(e) }
+        if !self.bind { return Ok(e); }
+        if self.expand_sums { self.env.bind_with_units(&e, &self.params, self.units) } else { self.env.bind_keeping_sums(&e, &self.params, self.units) }
     }
 
     /// `-> substitute(x, …)`: the named variables replaced by their formulas as written, every other name kept.
