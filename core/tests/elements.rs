@@ -174,6 +174,11 @@ fn vectorize_calculates_element_by_element() {
     ok(&mut env, "x := vectorize(3^2)");
     assert_eq!(num(&env, "x"), 9.0);
     assert!(err(&mut env, "y := vectorize(R + vec(1, 2))").contains("same size"));
+    // operations on numbers too; min and max of several values, but min(v) takes the vector
+    ok(&mut env, "g := vectorize(gamma(R) + max(R, 2))");
+    assert!(close(&nums(&env, "g"), &[3.0, 3.0, 5.0]));
+    ok(&mut env, "h := vectorize(max(R))");
+    assert_eq!(num(&env, "h"), 3.0);
 }
 
 #[test]
@@ -209,6 +214,15 @@ fn mod_is_the_remainder_with_the_sign_of_the_divisor() {
     }
     ok(&mut env, "x := mod(-0.5, 2)");
     assert_eq!(num(&env, "x"), 1.5);
+    // beyond 64 bits and at their edge: exact
+    for (src, want) in [("mod(2^63, 3)", 2), ("mod(10^20, 3)", 1), ("mod(-2^63, -1)", 0)] {
+        ok(&mut env, &format!("x := {src}"));
+        assert_eq!(value(&bound(&env, "x")).unwrap().v, rat(want, 1), "{src}");
+    }
+    ok(&mut env, "i := 0..1");
+    ok(&mut env, "y[i] := mod(-2^63 + i, -1) + ceil((-2^63 + i) / 2)");
+    assert_eq!(nums(&env, "y"), [-(2f64.powi(62)); 2]);
+    assert!(err(&mut env, "x := mod([0 s], [3 m]) =>").contains("same unit"));
     ok(&mut env, "x := mod([7 m], [3 m])");
     assert_eq!(num(&env, "x"), 1.0);
     assert!(err(&mut env, "x := mod([7 m], 3) =>").contains("same unit"));
@@ -248,6 +262,31 @@ fn plain_numbers_travel_compactly() {
     let mut one = vec![];
     ciborium::into_writer(&plain, &mut one).unwrap();
     assert!(one.len() < 20, "{} bytes", one.len());
+}
+
+#[test]
+fn elements_are_calculated_as_the_expression_would_be() {
+    let mut env = Env::default();
+    // a name whose definition uses the sum's index reads it there, as a sum on its own does
+    ok(&mut env, "y := m + 1");
+    ok(&mut env, "m := 100");
+    ok(&mut env, "k := 0..2");
+    ok(&mut env, "x[k] := sum_(m=0)^k y");
+    assert!(close(&nums(&env, "x"), &[1.0, 3.0, 6.0]));
+    // a function's matrix product keeps its order
+    ok(&mut env, "M_1 := mat(1, 2; 3, 4)");
+    ok(&mut env, "M_2 := mat(0, 1; 1, 0)");
+    ok(&mut env, "g(B, A) := B A");
+    ok(&mut env, "i := 0..1");
+    ok(&mut env, "z[i] := at(g(M_1, M_2), i, 0)");
+    assert!(close(&nums(&env, "z"), &[2.0, 4.0]));
+    // a missing first element is a problem, not a crash; so is a row outside a column picked by an index
+    ok(&mut env, "r := 1..2");
+    assert!(err(&mut env, "A[r, k] := A[r - 1, k] + 1").contains("outside"));
+    assert!(err(&mut env, "w[i] := rows(M_1[:, 99 + i])").contains("outside"));
+    ok(&mut env, "e := range(0, 0)");
+    ok(&mut env, "E[e, 0] := 1");
+    support::run(&mut env, "E =>");
 }
 
 #[test]

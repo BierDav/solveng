@@ -185,7 +185,7 @@ fn function(f: Func, x: V) -> Option<V> {
     if let V::Q(n, d) = x {
         match f {
             Func::Floor => return Some(V::I(n.div_euclid(d))),
-            Func::Ceil => return Some(V::I(-(-n).div_euclid(d))),
+            Func::Ceil => return Some(V::I(n.div_euclid(d) + i64::from(n.rem_euclid(d) != 0))),
             Func::Round => return Some(V::I(n.signum() * ((2 * n.unsigned_abs() as i128 + d as i128) / (2 * d as i128)) as i64)),
             _ => {}
         }
@@ -195,14 +195,6 @@ fn function(f: Func, x: V) -> Option<V> {
         let half = Rat::new(1, 2)?;
         let whole = |n: i128| V::of(Num::int(n));
         match f {
-            Func::Floor => return whole(r.numer().div_euclid(r.denom())),
-            Func::Ceil => return whole(-(-r.numer()).div_euclid(r.denom())),
-            Func::Round => {
-                // halves away from zero: the floor of |x| + 1/2, with the sign of x
-                let (n, d) = (r.numer().unsigned_abs(), r.denom().unsigned_abs());
-                let q = i128::try_from(n.checked_mul(2)?.checked_add(d)? / (2 * d)).ok()?;
-                return whole(if r.is_neg() { -q } else { q });
-            }
             Func::Abs => return V::of(Num::R(r.abs())),
             Func::Sgn => return whole(r.numer().signum()),
             Func::Rect => return V::of(match r.abs().cmp(&half) { Ordering::Less => Num::ONE, Ordering::Equal => Num::R(half), _ => Num::ZERO }),
@@ -221,23 +213,32 @@ fn function(f: Func, x: V) -> Option<V> {
 
 /// a mod m: a − m⌊a/m⌋, with the sign of m (MATLAB's mod); a mod 0 is a.
 pub fn modulo(a: Num, m: Num) -> Option<Num> {
+    if let (Num::R(x), Num::R(y)) = (a, m) {
+        if y.is_zero() { return Some(a); }
+        return exact_modulo(x, y).map(Num::R);
+    }
     v_modulo(V::of(a)?, V::of(m)?).map(V::num)
+}
+
+fn exact_modulo(x: Rat, y: Rat) -> Option<Rat> {
+    let q = x.div(y)?;
+    y.mul(Rat::int(q.numer().div_euclid(q.denom()))).and_then(|p| x.sub(p))
 }
 
 fn v_modulo(a: V, m: V) -> Option<V> {
     if m.is_zero() { return Some(a); }
     if let (V::I(x), V::I(y)) = (a, m) {
-        let r = x.rem_euclid(y);
-        return Some(V::I(if y < 0 && r != 0 { r + y } else { r }));
-    }
-    if let (Num::R(x), Num::R(y)) = (a.num(), m.num()) {
-        if let Some(q) = x.div(y) {
-            let floor = Rat::int(q.numer().div_euclid(q.denom()));
-            if let Some(r) = y.mul(floor).and_then(|p| x.sub(p)) { return V::of(Num::R(r)); }
+        if let Some(r) = x.checked_rem_euclid(y) {
+            return Some(V::I(if y < 0 && r != 0 { r + y } else { r }));
         }
     }
+    if let (Num::R(x), Num::R(y)) = (a.num(), m.num()) {
+        if let Some(r) = exact_modulo(x, y) { return V::of(Num::R(r)); }
+    }
     let (x, y) = (a.f(), m.f());
-    let r = x - y * (x / y).floor();
+    // the remainder with the sign of m; % keeps the precision a − m⌊a/m⌋ loses for a large a/m
+    let mut r = x % y;
+    if r != 0.0 && (r < 0.0) != (y < 0.0) { r += y; }
     // rounding can leave m itself
     finite(if r == y { 0.0 } else { r })
 }
@@ -369,9 +370,19 @@ impl Compiler<'_> {
     fn slot(&self, n: &str) -> Option<usize> {
         self.scope.iter().rev().find(|(s, _)| s == n).map(|(_, slot)| *slot)
     }
-    /// Whether `e` depends on an index or on the array being defined.
+    /// Whether `e` depends on an index or on the array being defined; on an index also through the definitions
+    /// of its names (y := m + 1 in a sum over m).
     fn depends(&self, e: &Expr) -> bool {
-        e.syms().iter().any(|n| self.slot(n).is_some() || self.target == Some(n.as_str()))
+        let names = e.syms();
+        if names.iter().any(|n| self.target == Some(n.as_str())) { return true; }
+        let mut seen = BTreeSet::new();
+        let mut todo: Vec<String> = names.into_iter().collect();
+        while let Some(n) = todo.pop() {
+            if self.slot(&n).is_some() { return true; }
+            if !seen.insert(n.clone()) { continue; }
+            if let Some(v) = self.env.and_then(|env| env.vars.get(&n)) { todo.extend(v.expr.syms()); }
+        }
+        false
     }
     /// What `e` is with the values of its names put in, simplified.
     fn bound(&self, e: &Expr) -> Option<Expr> {
@@ -528,14 +539,11 @@ impl Compiler<'_> {
                 (Node::At(a, i, j), d)
             }
             Expr::Op(op @ (Op::Rows | Op::Cols), args) => {
-                // a row or column picked by an index has the size of the array's rows or columns
                 let n = match (self.array(&args[0])?.0, op) {
                     (Arr::Values(a), Op::Rows) => a.rows,
                     (Arr::Values(a), _) => a.cols,
-                    (Arr::Col(a, _), Op::Rows) => a.rows,
-                    (Arr::Row(a, _), Op::Cols) => a.cols,
-                    (Arr::Col(..) | Arr::Row(..), _) => 1,
-                    (Arr::Target, _) => return None,
+                    // a row or column picked by an index: the symbolic path checks the index
+                    _ => return None,
                 };
                 (Node::K(V::I(n as i64)), Dim::ONE)
             }
