@@ -83,6 +83,32 @@ $abs(Z) =>$, $arg(Z) =>$, $Im(Z) =>$
 $#i -> substitute(#i)$
 ```
 
+## Vectors, recurrences and sums
+
+`$i := 0..N$` is a range variable, the values 0 to N. `$x[i] := …$` defines an element for each of its values, in order, as Mathcad does: the body is calculated with i standing for that value and the elements defined so far in place, so a recurrence works (`$a[n] := a[n-1] + a[n-2]$`), and so do powers and products up to the index (`$r[n] := at(C^n s, 0)$`). Elements whose names have values are numbers, exact while the arithmetic is rational, and are calculated directly: a 497-lag correlation of 496 samples (about 250 000 terms) takes well under a second.
+
+`arrow(e)`, the arrow over an expression, is Mathcad's vectorize: e element by element. `$arrow(c^2)$` squares each element and `$arrow(a b)$` multiplies two vectors elementwise, where `a b` alone is their dot product. With `range(…)` inside, a function returns a vector of computed length, one value per lag: `$K(a, b) := arrow("KKF"(a, b, range(0, rows(a) + 1)))$`. `mod(a, n)` and `round(x)` work as in MATLAB: `mod(-3, 5)` is 2 and `round(-2.5)` is −3.
+
+The m-sequence of the shift register x⁴ + x³ + 1 as a recurrence, its chips ±1 vectorized, and their periodic autocorrelation:
+
+```typ
+#import "@preview/solveng:3.0.0": *
+#import operations: mean
+#show: math
+
+$b := vec(0, 0, 0, 1)$, $N := 15$, $n := 4..N - 1$
+$b[n] := mod(b[n-3] + b[n-4], 2)$
+$c := arrow(1 - 2 b)$, $E := mean(arrow(c^2)) =>$
+$l := 0..N$
+$R[l] := sum_(m=0)^(N-1) c[mod(m - l, N)] c[m]$
+$R[0] =>$, $R[1] =>$
+#graph($R[l]$)
+```
+
+`#literal(…)` hands values computed in Typst code to math: a number, an array as a vector, an array of arrays as a matrix with each inner array a column (`$B := #literal(columns)$`). Typst passes the result of code to a math function as it is, so `$sqrt(#(N * O))$` stops with "expected content, found integer"; `$sqrt(#literal(N * O))$` or `$sqrt(#N dot #O)$` work.
+
+Typst reads a word of several letters in math as one of its own variables, so a worksheet name of several letters is quoted at every use: `$"KKF"_"per"(x, y, l)$`. A binding made once, the way Typst defines `mod`, saves the quotes: `#let KKF = std.math.op("KKF")`, then `$KKF(a, b) := …$` and `$KKF(x, y)$`.
+
 There is no worksheet unit table or automatic constant/function lookup. The former `units`, `builtin-units`, and `builtin-functions` worksheet options and string unit constructors are removed. Solveng code blocks are ordinary raw text and are not calculated or offered as an editor conversion.
 
 Symbolic equalities also try a bounded exact proof in a common exponential form: `$sin(x)^2 + cos(x)^2 = 1 ->$` is true, as are Euler's formula and supported combinations of exponentials, trigonometric functions and `sinc`. Affine piecewise guards and the continuation of `sinc` at zero are checked separately. Pulse Fourier integrals produce compact `sinc` forms directly; opposite exponential phases combine into cosine or sine and common envelopes factor out. Guarded quotients become cardinal functions only when their exceptional values agree. Unsupported identities stay symbolic; numeric samples are never used as a proof.

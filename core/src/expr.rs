@@ -16,10 +16,14 @@ use crate::units::UnitExpr;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Val {
     pub v: Num,
+    // left out where empty: worksheets hold many plain numbers (vectors of samples), and travel as bytes
+    #[serde(default, skip_serializing_if = "Dim::is_one")]
     pub d: Dim,
     /// The unit it was written in (7.2 kΩ), for showing it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub u: Option<UnitExpr>,
     /// The number as written in that unit ("7.20").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw: Option<String>,
 }
 
@@ -106,6 +110,8 @@ pub enum Func {
     Sgn,
     Floor,
     Ceil,
+    /// The nearest whole number, halves away from zero: round(2.5) = 3, round(-2.5) = −3.
+    Round,
     Factorial,
     /// Real part, imaginary part, complex conjugate and argument (angle) of a complex number.
     Re,
@@ -140,6 +146,7 @@ impl Func {
             "sgn" => Func::Sgn,
             "floor" => Func::Floor,
             "ceil" => Func::Ceil,
+            "round" => Func::Round,
             "factorial" => Func::Factorial,
             "Re" | "re" => Func::Re,
             "Im" | "im" => Func::Im,
@@ -172,6 +179,7 @@ impl Func {
             Func::Sgn => "sgn",
             Func::Floor => "floor",
             Func::Ceil => "ceil",
+            Func::Round => "round",
             Func::Factorial => "factorial",
             Func::Re => "Re",
             Func::Im => "Im",
@@ -215,6 +223,7 @@ impl Func {
             Func::Sgn => if x == 0.0 { 0.0 } else { x.signum() },
             Func::Floor => x.floor(),
             Func::Ceil => x.ceil(),
+            Func::Round => x.round(),
             Func::Factorial if (0.0..=170.0).contains(&x) && x.fract() == 0.0 => (1..=x as u32).fold(1.0, |a, b| a * b as f64),
             Func::Re | Func::Conj => x,
             Func::Im => 0.0,
@@ -596,7 +605,7 @@ impl Expr {
                     }
                     // linear: the part (or conjugate) of the derivative, for a real variable
                     Func::Re | Func::Im | Func::Conj => return func(*f, a.d(x)),
-                    Func::Rect | Func::Sgn | Func::Floor | Func::Ceil | Func::Factorial | Func::Arg | Func::Dirac => return Expr::Derivative(Box::new(self.clone()), x.into()),
+                    Func::Rect | Func::Sgn | Func::Floor | Func::Ceil | Func::Round | Func::Factorial | Func::Arg | Func::Dirac => return Expr::Derivative(Box::new(self.clone()), x.into()),
                     Func::Abs => {
                         // A real parameter differentiates |z| through its real and imaginary parts.
                         let names = [x.to_string()].into_iter().collect();
@@ -860,6 +869,8 @@ pub fn simp(e: &Expr) -> Expr {
         Expr::Integral(a, v, lo, hi) => crate::calculus::integral(simp(a), v.clone(), simp(lo), simp(hi)),
         Expr::Vector(v) => Expr::Vector(v.iter().map(simp).collect()),
         Expr::Matrix(rs) => linalg::matrix(rs.iter().map(|r| r.iter().map(simp).collect()).collect()),
+        // under the arrow, arithmetic on arrays is elementwise: the body isn't simplified as written
+        Expr::Op(linalg::Op::Vectorize, v) => linalg::vectorize(&v[0]),
         Expr::Op(op, v) => linalg::apply(*op, v.iter().map(simp).collect()),
         Expr::Add(v) => simp_add(v.iter().map(simp).collect()),
         Expr::Mul(v) => simp_mul(linalg::factors(v)),
@@ -1265,6 +1276,13 @@ fn simp_f(f: Func, a: Expr) -> Expr {
                 let q = r.numer().div_euclid(r.denom());
                 return int(q + i128::from(r.numer().rem_euclid(r.denom()) != 0));
             },
+            // halves away from zero: the floor of |x| + 1/2, with the sign of x
+            (Func::Round, Num::R(r)) => {
+                let (n, d) = (r.numer().unsigned_abs(), r.denom().unsigned_abs());
+                if let Some(q) = n.checked_mul(2).and_then(|n2| n2.checked_add(d)).map(|t| t / (2 * d)).and_then(|q| i128::try_from(q).ok()) {
+                    return int(if r.is_neg() { -q } else { q });
+                }
+            }
             (Func::Factorial, x) if x.as_int().is_some_and(|k| (0..=33).contains(&k)) => return int((1..=x.as_int().unwrap() as i128).product()),
             (_, Num::F(x)) => {
                 if let Some(y) = f.eval(x) {

@@ -13,7 +13,7 @@
 #import "src/defined.typ": defined
 #import "src/graph.typ": graph
 #import "src/compile.typ": compile
-#import "src/value.typ": value
+#import "src/value.typ": value, literal
 #import "src/operation.typ": base-unit, unit, constant, operation
 // bindings only where imported, never through `*`: #import units: km, mA, s, #import operations: tri, sgn,
 // #import constants: pi, i and #import modifiers: solve, digits

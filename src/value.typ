@@ -29,3 +29,49 @@
   if "err" in r { return _errc("value: " + r.err, cf) + _err-notes(none, (r.err,), src) }
   _eqn(_m(r.value, cf), cf)
 }
+
+/// A Typst value as math, the other way round: numbers, arrays and arrays of arrays calculated in Typst code
+/// (a shift register, a table, `calc`) handed to a worksheet.
+///
+/// A number becomes that number, an array a vector, an array of arrays a matrix with each inner array a column
+/// (vectors side by side); content stays as it is. Floats keep their digits; a power of ten becomes
+/// `dot 10^(…)`.
+///
+/// ```typ
+/// #let bits = (1, 0, 0, 1, 1)
+/// #let N = 31
+/// #let O = 16
+/// #show: math
+/// $b := #literal(bits)$, $B := #literal(((1, 0), (0, 1), (1, 1)))$
+/// $k := 0..4$ $c[k] := 1 - 2 b[k]$
+/// $sqrt(#literal(N * O)) =>$
+/// ```
+///
+/// A Typst number goes into math as `#N`, which shows it; where a math function takes the result of code as
+/// its argument, Typst passes the number itself and stops: `$sqrt(#(N * O))$` is Typst's error "expected
+/// content, found integer". `literal` (or writing the product in math, `$sqrt(#N dot #O)$`) gives it content.
+///
+/// - value (int, float, array, content): A number, an array of numbers (a vector), or an array of equally long
+///   arrays (the columns of a matrix).
+/// -> content
+#let literal(value) = {
+  let number(x) = {
+    if type(x) == content { return x }
+    if type(x) == bool { return [#int(x)] }
+    if type(x) == decimal { return [#str(x)] }
+    if type(x) not in (int, float) { panic("literal: numbers, arrays of numbers or arrays of columns, got " + str(type(x))) }
+    if type(x) == float and (calc.abs(x) == calc.inf or x != x) { panic("literal: " + repr(x) + " has no value") }
+    let s = repr(x)
+    if not s.contains("e") { return [#s] }
+    let (m, e) = s.split("e")
+    $#m dot 10^(#e)$
+  }
+  if type(value) != array { return number(value) }
+  if value.len() > 0 and value.all(c => type(c) == array) {
+    let rows = value.at(0).len()
+    if rows == 0 { panic("literal: the columns of a matrix need at least one number") }
+    if value.any(c => c.len() != rows) { panic("literal: the columns of a matrix need the same length") }
+    return std.math.mat(..range(rows).map(r => value.map(c => number(c.at(r)))))
+  }
+  std.math.vec(..value.map(number))
+}

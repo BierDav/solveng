@@ -10,10 +10,10 @@
 
 // a math equation in a worksheet: := defines (≔ in math), a trailing = shows the value (in the unit and number-form its
 // clause gives, $t => #h, digits(3)$), -> the symbolic result or, with solve(x), solves for x; any other = states
-// something. Equations that aren't formulas are left alone. quiet: only problems are shown (prose stays). loc: the
-// equation in the document, for the errors' notes; auto is its own.
-#let _math-def(it, quiet: false, loc: auto) = context {
-  if _own(it) or _reshown(it) or _busy.get() > 0 { return it }
+// something. Equations that aren't formulas are left alone. cf: the configuration around it (in context). hidden:
+// only problems are shown (prose stays), auto as the configuration says. loc: the equation in the document, for the
+// errors' notes; auto is its own.
+#let _math-def(it, cf, hidden: auto, loc: auto) = {
   let loc = if loc == auto { it.location() } else { loc }
   let children = if it.body.has("children") { it.body.children } else { (it.body,) }
   if children.any(c => c.func() == linebreak) {
@@ -21,12 +21,18 @@
     for c in children {
       if c.func() == linebreak { groups.push(()) } else { groups.last().push(c) }
     }
-    return groups.map(g => _math-def(std.math.equation(g.join(), block: it.block), quiet: quiet, loc: loc)).join()
+    return groups.map(g => _math-def(std.math.equation(g.join(), block: it.block), cf, hidden: hidden, loc: loc)).join()
   }
-  let cf = _cf.get() + (block: it.block)
+  let cf = cf + (block: it.block)
   let src = _src(it.body)
+  // a definition or a keyword is meant for solveng: what can't be read is a problem, not prose
+  if _E(src) and (_plain(it.body).contains("≔") or src.err.starts-with("cases:")) {
+    return _with-body(it, it.body) + _errc(src.err, cf, wide: it.block) + _err-notes(loc, (src.err,), "")
+  }
   if _E(src) or src.trim() == "" { return it }
-  _calc(src, cf, out => {
+  // the view reads cf where it's shown: what it captures fixes the place of the calculation's context
+  _calc(src, cf, it.block, (out, cf) => {
+    let quiet = if hidden == auto { cf.at("#hidden", default: false) } else { hidden }
     let errs = out.errors.map(e => _errc(e, cf, wide: it.block)).join() + _err-notes(loc, out.errors, src)
     if out.prose { return _with-body(it, _restyle(it.body, cf)) + errs }
     if quiet { return errs }
@@ -69,7 +75,7 @@
     let cf = _cf.get()
     // Measurement can discard state updates; explicit local options still apply.
     let on = if evaluate == auto { _evaluates(cf) } else { evaluate }
-    _noted(it, "math", on, cf, if on { _math-def(it, quiet: if hidden == auto { cf.at("#hidden", default: false) } else { hidden }) } else { _with-body(it, it.body) })
+    _noted(it, "math", on, cf, if on { _math-def(it, cf, hidden: hidden) } else { _with-body(it, it.body) })
   }
   show selector(if clear-at in (auto, none) { <solveng-never> } else { clear-at }): it => context {
     let cf = _cf.get()

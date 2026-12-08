@@ -220,11 +220,13 @@ pub struct Lower<'a> {
     pub inferred: BTreeMap<String, ParamType>,
     /// Known values put in (false: names stay, for showing a formula).
     pub bind: bool,
+    /// Inside arrow(…): an operation on numbers given an array is taken element by element there, not a problem.
+    elementwise: bool,
 }
 
 impl<'a> Lower<'a> {
     pub fn new(env: &'a Env, units: &'a Units) -> Lower<'a> {
-        Lower { env, units, params: BTreeSet::new(), inferred: BTreeMap::new(), bind: true }
+        Lower { env, units, params: BTreeSet::new(), inferred: BTreeMap::new(), bind: true, elementwise: false }
     }
 
     pub fn expr(&mut self, a: &Ast) -> Result<Expr, String> {
@@ -398,6 +400,7 @@ impl<'a> Lower<'a> {
     /// become a matrix.
     fn op(&self, op: Op, args: Vec<Expr>) -> Result<Expr, String> {
         let e = Expr::Op(op, args);
+        if self.elementwise { return Ok(e); }
         let bound = simp(&if self.bind { self.env.bind_with_units(&e, &self.params, self.units)? } else { e.clone() });
         if let Some(m) = crate::linalg::problem(&bound) {
             return Err(m);
@@ -466,8 +469,11 @@ impl<'a> Lower<'a> {
             if !op.arity().contains(&args.len()) {
                 return Err(op.usage());
             }
-            let args = args.iter().map(|a| self.raw(a)).collect::<Result<Vec<_>, _>>()?;
-            return self.op(op, args);
+            let outer = self.elementwise;
+            self.elementwise = outer || op == Op::Vectorize;
+            let args = args.iter().map(|a| self.raw(a)).collect::<Result<Vec<_>, _>>();
+            self.elementwise = outer;
+            return self.op(op, args?);
         }
         if n == "laplace" || n == "invlaplace" {
             let inverse = n == "invlaplace";
@@ -583,13 +589,22 @@ impl<'a> Lower<'a> {
                 _ => (Some(args[0]), args[1]),
             };
             let end = self.raw(end)?;
+            // bounds that depend on a function's parameters: kept until they have values, f(n) := range(0, n)
+            let unknown = |lo: &Self, e: &Expr| lo.env.bind_with_units(e, &lo.params, lo.units).is_ok_and(|b| b.syms().iter().any(|n| lo.params.contains(n)));
+            let start_raw = start.map(|a| self.raw(a)).transpose()?;
+            let step_raw = bound.named.get("step").map(|s| self.raw(s)).transpose()?;
+            if [Some(&end), start_raw.as_ref(), step_raw.as_ref()].into_iter().flatten().any(|e| unknown(self, e)) {
+                let mut args = vec![start_raw.unwrap_or_else(|| expr::int(0)), end];
+                args.extend(step_raw);
+                return self.op(Op::Range, args);
+            }
             let end = self.known(&end, "range: the end")?;
-            let start = match start {
-                Some(a) => { let a = self.raw(a)?; self.known(&a, "range: the start")? }
+            let start = match start_raw {
+                Some(a) => self.known(&a, "range: the start")?,
                 None => Val::new(Num::ZERO, end.d.clone()),
             };
-            let step = match bound.named.get("step") {
-                Some(s) => { let s = self.raw(s)?; Some(self.known(&s, "range: the step")?) }
+            let step = match step_raw {
+                Some(s) => Some(self.known(&s, "range: the step")?),
                 None => None,
             };
             return range(start, end, step, false);

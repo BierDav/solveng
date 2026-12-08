@@ -17,7 +17,7 @@ fn function(name: &str) -> String {
     if typst_operator(name) || matches!(name, "norm" | "at") || crate::builtins::builtin(name).is_none() { name.into() } else { format!("op({})", format::q(name)) }
 }
 
-fn cases(branches: Vec<(String, String)>) -> String {
+pub(crate) fn cases(branches: Vec<(String, String)>) -> String {
     format!("cases({})", branches.into_iter().map(|(value, condition)| {
         if condition == "\"1\"" { format!("{value} & upright(\"otherwise\")") }
         else { format!("{value} & upright(\"if\") {condition}") }
@@ -46,6 +46,7 @@ fn matrix_op(op: Op, args: Vec<(String, u8)>) -> (String, u8) {
         Op::Det | Op::Trace | Op::Norm => (format!("{}({})", op.name(), args[0].0), P_ATOM),
         Op::Row => (format!("{}[{}, :]", wrap(args[0].clone(), P_ATOM), args[1].0), P_ATOM),
         Op::Col => (format!("{}[:, {}]", wrap(args[0].clone(), P_ATOM), args[1].0), P_ATOM),
+        Op::Vectorize => (format!("arrow({})", args[0].0), P_ATOM),
         op => (format!("{}({})", function(op.name()), args.into_iter().map(|a| a.0).collect::<Vec<_>>().join(", ")), P_ATOM),
     }
 }
@@ -199,6 +200,7 @@ impl R<'_> {
             Expr::F(Func::Abs, a) => (format!("abs({})", self.expr(a).0), P_ATOM),
             Expr::F(Func::Floor, a) => (format!("floor({})", self.expr(a).0), P_ATOM),
             Expr::F(Func::Ceil, a) => (format!("ceil({})", self.expr(a).0), P_ATOM),
+            Expr::F(Func::Round, a) => (format!("round({})", self.expr(a).0), P_ATOM),
             Expr::F(Func::Exp, a) => (format!("{}^({})", constant("euler", None), self.expr(a).0), P_POW),
             Expr::F(f, a) => (format!("{}({})", self.operation(f.name()), self.expr(a).0), P_ATOM),
             Expr::Cmp(v, rs) => {
