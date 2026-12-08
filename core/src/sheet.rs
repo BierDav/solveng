@@ -1219,7 +1219,7 @@ fn solution_name(x: &str, k: usize) -> String {
 
 /// A vector or matrix from the markup of its elements.
 fn array_markup(a: &Array, parts: Vec<String>) -> String {
-    if a.cols == 1 { format!("vec({})", parts.join(", ")) } else { render::mat(parts.chunks(a.cols).map(<[String]>::to_vec).collect()) }
+    if a.cols <= 1 { format!("vec({})", parts.join(", ")) } else { render::mat(parts.chunks(a.cols).map(<[String]>::to_vec).collect()) }
 }
 
 /// A value written out: 7.2 kΩ, -3, [5 V].

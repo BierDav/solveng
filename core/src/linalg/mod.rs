@@ -201,7 +201,7 @@ impl Array {
     pub fn of(e: &Expr) -> Option<Array> {
         match e {
             Expr::Vector(v) => Some(Array { rows: v.len(), cols: 1, a: v.clone() }),
-            Expr::Matrix(rs) if is_array(e) => Some(Array { rows: rs.len(), cols: rs[0].len(), a: rs.concat() }),
+            Expr::Matrix(rs) if is_array(e) => Some(Array { rows: rs.len(), cols: rs.first().map_or(0, Vec::len), a: rs.concat() }),
             _ => None,
         }
     }
@@ -474,7 +474,7 @@ fn eval(op: Op, args: &[Expr]) -> Result<Option<Expr>, String> {
     if op == Op::Mod {
         if args.iter().any(|e| !e.syms().is_empty() || is_array(e)) { return Ok(None); }
         let (a, n) = (crate::eval::value(&args[0]).map_err(|e| e.message())?, crate::eval::value(&args[1]).map_err(|e| e.message())?);
-        if a.d != n.d && !a.v.is_zero() { return Err("mod: a and n must have the same unit".into()); }
+        if a.d != n.d && !(a.v.is_zero() && a.d.is_one()) { return Err("mod: a and n must have the same unit".into()); }
         let r = crate::direct::modulo(a.v, n.v).ok_or("mod: the remainder is too large")?;
         return Ok(Some(Expr::C(Val::new(r, n.d))));
     }
@@ -743,7 +743,11 @@ fn elementwise(e: &Expr, shape: &mut Option<(usize, usize)>) -> Result<Expr, Str
         // the array an index selects from and the arrays operations on whole arrays take stay whole
         let whole = |k: usize| match op {
             Op::At | Op::Row | Op::Col => k == 0,
-            Op::Atan2 | Op::Mod | Op::Range => false,
+            Op::Atan2 | Op::Mod | Op::Range | Op::Gamma | Op::Erf | Op::BesselJ | Op::Celsius | Op::Fahrenheit
+            | Op::Pnorm | Op::Qnorm => false,
+            // min(a, b) element by element; min(v) takes the whole vector
+            Op::Min | Op::Max => args.len() == 1,
+            Op::Interpolate => k != 2,
             _ => true,
         };
         let args = args.iter().enumerate()

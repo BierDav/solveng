@@ -57,6 +57,9 @@ $"b12" := B[1, 2] =>$ #expect("b12", 1) $"b01" := B[0, 1] =>$ #expect("b01", 0)
 #let (P, Q) = (31, 16)
 $"root" := sqrt(#literal(P * Q)) =>$ #expect("root", calc.sqrt(496))
 $"tiny" := #literal(1.5e-7) =>$ #expect("tiny", 1.5e-7)
+// raised as a whole
+$"sq" := #literal(-3)^2 =>$ #expect("sq", 9)
+$"tiny2" := #literal(1.5e-7)^2 =>$ #expect("tiny2", 2.25e-14)
 
 // an element of a subscripted name is shown after the name
 #context {
@@ -75,4 +78,6 @@ $"tiny" := #literal(1.5e-7) =>$ #expect("tiny", 1.5e-7)
   $W := cases(1 "if" N = 31, 0)$
 ]
 #reported("& separates each value from its condition")
+// a name of several letters ends the last value, after an operator: no label
+$"foo" := 5$ $"cs" := cases(1 & N = 0, 1 + "foo") =>$ #expect("cs", 6)
 #context assert.eq(query(<solveng>).map(it => it.value).filter(x => x.kind == "error").len(), 3)

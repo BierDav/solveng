@@ -216,7 +216,8 @@
       // a condition or its label ("if", "otherwise") without the & before it
       if at.len() == 0 {
         let words = parts.filter(p => p.func() != _space and p.func() != h)
-        let labelled = words.len() > 1 and words.slice(1).any(_label)
+        // a label ends the row; quoted text after an operator is a name in the value (1 + "foo")
+        let labelled = words.len() > 1 and _label(words.last()) and not (words.at(-2).func() == $+$.body.func() and words.at(-2).text.match(regex("\\p{L}")) == none)
         if i != last or labelled {
           return _err("cases: & separates each value from its condition: cases(1 & \"if\" x > 0, 0 & \"otherwise\")" + if i == last { " – the last value may stand alone, without a label" } else { "" })
         }
@@ -303,6 +304,9 @@
     if c.has("t") and c.t != none {
       let t = _src(c.t)
       if _E(t) { return t }
+      // content put in from code (#literal(-3), 1.5 dot 10^(-7)) is raised as a whole
+      let whole = c.base.func() == std.math.equation or (c.base.func() == text and c.base.text.starts-with(regex("[-−]")))
+      out = if whole { "(" + out + ")" } else { out }
       out += "^(" + t + ")"
     }
     for k in ("tl", "tr", "bl", "br") { if c.has(k) and c.at(k) != none { return _err("not a formula") } }

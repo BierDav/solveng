@@ -69,6 +69,7 @@
   if type(value) != array { return number(value) }
   if value.len() > 0 and value.all(c => type(c) == array) {
     let rows = value.at(0).len()
+    if rows == 0 { panic("literal: the columns of a matrix need at least one number") }
     if value.any(c => c.len() != rows) { panic("literal: the columns of a matrix need the same length") }
     return std.math.mat(..range(rows).map(r => value.map(c => number(c.at(r)))))
   }

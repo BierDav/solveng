@@ -220,11 +220,13 @@ pub struct Lower<'a> {
     pub inferred: BTreeMap<String, ParamType>,
     /// Known values put in (false: names stay, for showing a formula).
     pub bind: bool,
+    /// Inside arrow(…): an operation on numbers given an array is taken element by element there, not a problem.
+    elementwise: bool,
 }
 
 impl<'a> Lower<'a> {
     pub fn new(env: &'a Env, units: &'a Units) -> Lower<'a> {
-        Lower { env, units, params: BTreeSet::new(), inferred: BTreeMap::new(), bind: true }
+        Lower { env, units, params: BTreeSet::new(), inferred: BTreeMap::new(), bind: true, elementwise: false }
     }
 
     pub fn expr(&mut self, a: &Ast) -> Result<Expr, String> {
@@ -398,6 +400,7 @@ impl<'a> Lower<'a> {
     /// become a matrix.
     fn op(&self, op: Op, args: Vec<Expr>) -> Result<Expr, String> {
         let e = Expr::Op(op, args);
+        if self.elementwise { return Ok(e); }
         let bound = simp(&if self.bind { self.env.bind_with_units(&e, &self.params, self.units)? } else { e.clone() });
         if let Some(m) = crate::linalg::problem(&bound) {
             return Err(m);
@@ -466,8 +469,11 @@ impl<'a> Lower<'a> {
             if !op.arity().contains(&args.len()) {
                 return Err(op.usage());
             }
-            let args = args.iter().map(|a| self.raw(a)).collect::<Result<Vec<_>, _>>()?;
-            return self.op(op, args);
+            let outer = self.elementwise;
+            self.elementwise = outer || op == Op::Vectorize;
+            let args = args.iter().map(|a| self.raw(a)).collect::<Result<Vec<_>, _>>();
+            self.elementwise = outer;
+            return self.op(op, args?);
         }
         if n == "laplace" || n == "invlaplace" {
             let inverse = n == "invlaplace";
@@ -707,7 +713,11 @@ impl<'a> Lower<'a> {
         if args.len() != f.params.len() {
             return Err(format!("{n} takes {} arguments, got {}", f.params.len(), args.len()));
         }
-        let arrays = args.iter().any(|a| a.contains(&crate::linalg::is_array));
+        // an argument not bound yet is an array where its name stands for one
+        let arrays = args.iter().any(|a| {
+            a.contains(&crate::linalg::is_array)
+                || (!self.bind && self.env.bind_with_units(a, &self.params, self.units).is_ok_and(|b| b.contains(&crate::linalg::is_array)))
+        });
         let mut m = BTreeMap::new();
         for (p, mut x) in f.params.iter().zip(args) {
             if let Some(ParamType::Unit(u)) = &p.ty { x = self.typed(x, u, n, &p.name)?; }
