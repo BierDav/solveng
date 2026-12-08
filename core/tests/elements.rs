@@ -209,6 +209,13 @@ fn a_function_in_a_sum_of_an_element_definition_is_fast() {
     assert!(close(&nums(&env, "P"), &pairs));
     // whole numbers stay exact
     assert!(elements(&env.vars["S"].expr).iter().all(|e| matches!(e, Expr::C(v) if v.v.is_exact())));
+    // a sum whose terms fold exactly when expanded is expanded, as before: cos(k π/2) is 1, 0, −1, 0
+    ok(&mut env, "v := vec(3, -1, 4, 1, -5, 9, 2, -6)");
+    ok(&mut env, "M := 3");
+    ok(&mut env, "i := 0..3");
+    ok(&mut env, "x[i] := sum_(k=0)^M cos(k π/2) v[i + k]");
+    assert!(elements(&env.vars["x"].expr).iter().all(|e| matches!(e, Expr::C(v) if v.v.is_exact())));
+    assert_eq!(nums(&env, "x"), [-1.0, -2.0, 9.0, -8.0]);
 }
 
 #[test]
