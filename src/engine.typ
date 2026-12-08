@@ -700,17 +700,20 @@
   }
   _line-response((env: _env(s), out: raw), _env(s), source).out
 }
-// one line: calculated in the state, shown with view(out) (in context)
-#let _calc(src, cf, view) = {
+// one line: calculated in the state, shown with view(out, cf) (in context)
+#let _calc(src, cf, block, view) = {
   let req = (src: src, cfg: _req-cfg(cf))
   _st.update(s => _run(s, req))
+  // The context captures nothing read from state (cf is read inside, view mustn't capture it): its place is then
+  // the same in every layout pass, and get() gives the state after this line, not the document's final state.
   context {
+    let cf = _cf.get() + (block: block)
     let s = _st.get()
     let last = s.at("last", default: none)
     let belongs = type(last) == dictionary and last.at("operation", default: none) == "line" and last.at("source", default: none) == src
     // Measurement can discard state updates while still evaluating contexts. In
     // that case calculate this equation locally instead of rendering another
     // operation's last result. Keep state updates outside the context for convergence.
-    view(if belongs { _calculation-out(s, src) } else { _run(s, req).last })
+    view(if belongs { _calculation-out(s, src) } else { _run(s, (src: src, cfg: _req-cfg(cf))).last }, cf)
   }
 }
