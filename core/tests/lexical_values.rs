@@ -108,3 +108,18 @@ fn definitions_require_closed_values_and_positive_unit_scales() {
     for i in 0..32 { product = product.mul(&solveng_core::dim::Dim::named(&format!("dimension-{i}"))); }
     assert_eq!(product.0.len(), 32);
 }
+
+#[test]
+fn tokens_are_the_json_in_hexadecimal() {
+    let base = bindings::construct(BindingReq { kind: "base-unit".into(), src: String::new(), identity: Some("length".into()), presentation: "upright(body: [m])".into(), description: "m".into(), auto: false }).unwrap();
+    let token = base.encode().unwrap();
+    let json = serde_json::to_vec(&base).unwrap();
+    // two lowercase digits a byte, as tokens always were
+    assert_eq!(token, json.iter().map(|b| format!("{b:02x}")).collect::<String>());
+    let back = Binding::decode(&token).unwrap();
+    assert_eq!(back.encode().unwrap(), token);
+    assert_eq!(Binding::decode(&token.to_uppercase()).unwrap().encode().unwrap(), token);
+    for bad in [&token[1..], "zz", "0g"] {
+        assert!(Binding::decode(bad).is_err(), "{bad}");
+    }
+}

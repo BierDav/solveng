@@ -46,12 +46,29 @@ pub fn identity_of(e: &Expr) -> Option<&'static str> {
 }
 
 impl Binding {
+    /// The binding as its token's text: its JSON in lowercase hexadecimal, two digits a byte. Every unit of the
+    /// `units` module is encoded when it's imported and decoded by every line that uses it: by table, not by
+    /// formatting each byte.
     pub fn encode(&self) -> Result<String, String> {
-        Ok(serde_json::to_vec(self).map_err(|e| e.to_string())?.iter().map(|b| format!("{b:02x}")).collect())
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let json = serde_json::to_vec(self).map_err(|e| e.to_string())?;
+        let mut text = Vec::with_capacity(json.len() * 2);
+        for b in json {
+            text.push(HEX[usize::from(b >> 4)]);
+            text.push(HEX[usize::from(b & 15)]);
+        }
+        String::from_utf8(text).map_err(|e| e.to_string())
     }
     pub fn decode(text: &str) -> Result<Self, String> {
-        if text.len() % 2 != 0 || !text.is_ascii() { return Err("invalid lexical value".into()); }
-        let bytes = (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i+2], 16).map_err(|_| "invalid lexical value")).collect::<Result<Vec<_>, _>>()?;
+        let digit = |c: u8| match c {
+            b'0'..=b'9' => Some(c - b'0'),
+            b'a'..=b'f' => Some(c - b'a' + 10),
+            b'A'..=b'F' => Some(c - b'A' + 10),
+            _ => None,
+        };
+        let text = text.as_bytes();
+        if text.len() % 2 != 0 { return Err("invalid lexical value".into()); }
+        let bytes = text.chunks_exact(2).map(|p| Some(digit(p[0])? << 4 | digit(p[1])?)).collect::<Option<Vec<u8>>>().ok_or("invalid lexical value")?;
         serde_json::from_slice(&bytes).map_err(|e| format!("invalid lexical value: {e}"))
     }
 }
