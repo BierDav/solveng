@@ -82,4 +82,5 @@ $"tiny2" := #literal(1.5e-7)^2 =>$ #expect("tiny2", 2.25e-14)
 #reported("& separates each value from its condition")
 // a name of several letters ends the last value, after an operator: no label
 $"foo" := 5$ $"cs" := cases(1 & N = 0, 1 + "foo") =>$ #expect("cs", 6)
+$t""2 := 4$ $"cg" := cases(1 & N = 0, t""2) =>$ #expect("cg", 4)
 #context assert.eq(query(<solveng>).map(it => it.value).filter(x => x.kind == "error").len(), 5)

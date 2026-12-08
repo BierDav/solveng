@@ -225,6 +225,15 @@ fn mod_is_the_remainder_with_the_sign_of_the_divisor() {
     assert!(err(&mut env, "x := mod([0 s], [3 m]) =>").contains("same unit"));
     // beyond 128 bits: as floats
     ok(&mut env, "x := mod(10^25, 10^(-15))");
+    // a sum over a vector's elements with a bound below 256: in place, not each term copying the vector
+    ok(&mut env, "v := vec(1, 2, 3)");
+    assert_eq!(support::result(&mut env, "sum_(k=0)^2 v[k] ->"), "\"6\"");
+    let (va, a) = chips(257, 5);
+    ok(&mut env, &format!("a := {va}"));
+    ok(&mut env, "l := 0..256");
+    ok(&mut env, "R[l] := sum_(m=0)^255 a[mod(m - l, 256)] a[m]");
+    let want: Vec<f64> = (0..=256).map(|l: i64| (0..256).map(|m: i64| a[(m - l).rem_euclid(256) as usize] * a[m as usize]).sum()).collect();
+    assert!(close(&nums(&env, "R"), &want));
     assert!(num(&env, "x") >= 0.0 && num(&env, "x") < 1e-15);
     ok(&mut env, "x := mod([7 m], [3 m])");
     assert_eq!(num(&env, "x"), 1.0);
