@@ -79,7 +79,7 @@ fn vectors_survive_reports_serialization_graphs_and_domain_checks() {
     run(&mut env, "b := 99");
     run(&mut env, "circle(x, r) := x^2 + b^2 = r^2 -> solve(b)");
     run(&mut env, "v := circle(3, 5) =>");
-    let rows = api::defined(&env, &DefinedReq { cfg: support::cfg() }).unwrap();
+    let rows = api::defined(&env, &DefinedReq { cfg: support::cfg(), markup: true }).unwrap();
     let v = rows.iter().find(|r| r.name == "v").unwrap();
     assert!(v.plain.starts_with('[') && v.plain.contains("4"), "{}", v.plain);
     let mut encoded = vec![];
