@@ -923,15 +923,22 @@ impl<'a, 'b> P<'a, 'b> {
                 self.expect("‖", "closing the norm")?;
                 Ok(Ast::Builtin("norm".into(), vec![e]))
             }
-            // ⌊x⌋ and ⌈x⌉, as Typst writes floor(x) and ceil(x)
+            // ⌊x⌋, ⌈x⌉ and ⌊x⌉, as Typst writes floor(x), ceil(x) and round(x)
             Tok::Op(o @ ("⌊" | "⌈")) => {
                 let x = std::mem::take(&mut self.in_exp);
                 let e = self.closed(|p| p.sum());
                 self.in_exp = x;
                 let e = e?;
-                let (close, n) = if o == "⌊" { ("⌋", "floor") } else { ("⌉", "ceiling") };
-                self.expect(close, &format!("closing the {n}"))?;
-                Ok(Ast::Builtin(if o == "⌊" { "floor" } else { "ceil" }.into(), vec![e]))
+                let n = if o == "⌈" {
+                    self.expect("⌉", "closing the ceiling")?;
+                    "ceil"
+                } else if self.eat("⌉") {
+                    "round"
+                } else {
+                    self.expect("⌋", "closing the floor")?;
+                    "floor"
+                };
+                Ok(Ast::Builtin(n.into(), vec![e]))
             }
             Tok::Op(o) => Err(format!("unexpected '{o}'")),
             Tok::Kw(k) => Err(format!("unexpected keyword '{k}'")),

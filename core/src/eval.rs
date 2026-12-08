@@ -192,10 +192,11 @@ fn numeric_function(f: Func, v: N, z: Z) -> N {
         Func::Atan => one.div(one.add(v.z.mul(v.z))),
         Func::Tri if v.re.abs() > 1.0 + v.error.re => return N::real(0.0),
         Func::Tri => Z::real(1.0),
-        Func::Rect | Func::Sgn | Func::Floor | Func::Ceil => {
+        Func::Rect | Func::Sgn | Func::Floor | Func::Ceil | Func::Round => {
             let distance = match f {
                 Func::Rect => (v.re.abs() - 0.5).abs(),
                 Func::Sgn => v.re.abs(),
+                Func::Round => (v.re.rem_euclid(1.0) - 0.5).abs(),
                 _ => { let fraction = v.re.rem_euclid(1.0); fraction.min(1.0 - fraction) },
             };
             return N::estimated(z, Z::real(if v.error.re > 0.0 && v.error.re >= distance { f64::INFINITY } else { 0.0 }));
@@ -379,6 +380,12 @@ fn evaluate<const WITH_UNITS: bool>(e: &Expr, dom: Domain, vars: &dyn Fn(&str) -
         }
         Expr::Sum(body, var, lo, hi) | Expr::Integral(body, var, lo, hi) => {
             let sum = matches!(e, Expr::Sum(..));
+            // a finite sum of known terms, term by term with its index as a slot (vectors read in place)
+            if sum && e.syms().is_empty() {
+                if let Some((v, d)) = direct_sum(e) {
+                    return Ok((N::real(v), if WITH_UNITS { d } else { Dim::ONE }));
+                }
+            }
             let bound = |e: &Expr| if let Expr::C(v) = e { Ok((v.v.f(), if WITH_UNITS { v.d.clone() } else { Dim::ONE })) } else { real(e, "a bound") };
             let (l, ld) = bound(lo)?;
             let (h, hd) = bound(hi)?;
@@ -410,6 +417,15 @@ fn evaluate<const WITH_UNITS: bool>(e: &Expr, dom: Domain, vars: &dyn Fn(&str) -
         return Err(if r.0.is_nan() { "not a number here".into() } else { "too large (overflow)".into() });
     }
     Ok(r)
+}
+
+/// A finite sum of known terms, calculated directly (outside `evaluate`, whose frame stays small for the
+/// recursion of series and quadrature).
+#[inline(never)]
+fn direct_sum(e: &Expr) -> Option<(f64, Dim)> {
+    let program = crate::direct::compile(e, &[], None, &crate::units::Units::default(), None)?;
+    let v = program.run(&[], &|_, _| None)?;
+    Some((v.v.f(), v.d))
 }
 
 /// Whether an integral bound is 0 or ±∞ without a unit: these fit every unit.

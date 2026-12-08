@@ -8,6 +8,7 @@ pub mod calculus;
 pub mod complex;
 pub mod convolution;
 pub mod dim;
+pub mod direct;
 pub mod env;
 pub mod eval;
 pub mod expr;

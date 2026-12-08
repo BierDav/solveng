@@ -44,11 +44,13 @@
 /// - **Decimal point:** numbers are written with a point, `$7.2 #V$`, also in German documents; results use the document language's decimal-separator (option `decimal-separator`), so they show 7,2 there. A comma always separates: `at(A, 0,1)` and `mat(2,4,6)` are lists of numbers.
 /// - **No e-notation:** numbers are written out (`$11200$`, or `$1.12 dot 10^4$`). `1.12e4` is the coefficient 1.12 times the variable `e4` (undefined unless defined; quote it, `$"e4"$`, for a name of several letters). Scientific notation is only how results are written (option `notation-thresholds`, keyword `sci`).
 /// - **Names:** the acute accent `´` and the backtick (`` ` ``) are literal name characters (`$x´ := 3$`), with no escaping needed. Digits continue a name: `t2` differs from `t_2` and keeps its digits on the baseline. Complete Latin letter runs normalize to Greek: `Delta2tau` → Δ2τ, while `Deltatau` stays unchanged. `""` joins name fragments: `Delta""tau` → Δτ and `t""2` → t2. Quotes only carry a name through Typst: `$"Delta2tau"$` names Δ2τ, and `$"Delta\"\"tau"$` names Δτ. Quoted text is always a name, also when it spells a unit or an operation: `$"mA" := 3$` is a variable. Explicit subscripts may be grouped: `$R_(a b)$` names R_ab. Operators and whitespace end a name; a leading number remains a coefficient (`2t2` is 2 times t2).
-/// - **Sums:** `sum_(k=0)^10 k^2` or `sum(k^2, k, 0, 10)` sums over inclusive integer bounds. The index is local and case-sensitive. Parenthesize a summand containing addition. Small finite sums simplify exactly; infinite sums stay symbolic after `->` and are evaluated numerically for `=` and graphs. For example, `$s_2(t) := sum_(k=0)^infinity sigma(t-k+3/4)$` defines a function usable as `#graph($s_2(t)$)` once `sigma` is defined. Piecewise linear signal sums are counted directly between their corners. Other numerical sums use at most 100000 terms, a shrinking-tail check and guarded epsilon extrapolation; unresolved or nonconvergent series report an error. Bounds and the index are unitless, while summands may carry units.
+/// - **Names of several letters** are quoted at every use, `$"KKF"(a, b)$`, `$"KKF"_"per"(x, y, l)$`: a limit of Typst, whose math reads an unquoted word as one of its own variables. A name you use often gets a binding once, the way Typst itself defines `mod`: `#let KKF = std.math.op("KKF")` (or `std.math.op($"KKF"_"per"$)` with a subscript), then `$KKF(a, b) := …$` and `$KKF(x, y)$` without quotes. Such a binding names the worksheet's function where no operation has that name.
+/// - **Sums:** `sum_(k=0)^10 k^2` or `sum(k^2, k, 0, 10)` sums over inclusive integer bounds. The index is local and case-sensitive. Parenthesize a summand containing addition. Finite sums of fewer than 256 terms simplify exactly; longer finite sums of known terms are added term by term, exactly while the terms are rational and as floats otherwise. Infinite sums stay symbolic after `->` and are evaluated numerically for `=` and graphs. For example, `$s_2(t) := sum_(k=0)^infinity sigma(t-k+3/4)$` defines a function usable as `#graph($s_2(t)$)` once `sigma` is defined. Piecewise linear signal sums are counted directly between their corners. Other numerical sums use at most 100000 terms, a shrinking-tail check and guarded epsilon extrapolation; unresolved or nonconvergent series report an error. Bounds and the index are unitless, while summands may carry units.
 /// - **Signals:** `rect(x)` is 1 for |x| < ½, ½ at ±½, otherwise 0; `tri(x)` is max(1 − |x|, 0); `sgn(x)` is −1, 0 or 1. Arguments are unitless. Import the names from `operations` (`#import operations: rect, tri, sgn`); a worksheet function such as `$Lambda(t) := tri(t)$` or `#let triangle = std.math.op("tri")` gives another name. Linear combinations simplify and can be solved; definite integrals of them (also times exponentials, sin or cos) are exact piecewise, over ±∞ too where they vanish outside a bounded interval. Distributional derivatives stay symbolic.
-/// - **Ranges and elements:** `$i := 0..N$` (also `0 .. N`, `0...N`) is a range variable: the values from 0 to N in steps of 1, both included, counting down when N < 0; with units, use `range(start, end, step: …)`. `x[i]` and `A[i, j]` are elements, counted from 0, written right after the name without a space; a vector of indices selects several (`x[i]` with i a range is a vector). `:` selects a whole row or column: `A[i, :]` is row i (a matrix of one row), `A[:, j]` column j (a vector), both plottable as data: `#graph($A[1, :]$)`. `$x[i] := …$` defines an element for each value of the range variable i, the body calculated with i standing for that value: `$t[i] := i Delta""t$`, `$x[i] := tri(t[i])$`. Elements not defined yet are 0; defining one past the end extends the vector, as in Mathcad. `A[i, j] := …` defines a matrix.
+/// - **Ranges and elements:** `$i := 0..N$` (also `0 .. N`, `0...N`) is a range variable: the values from 0 to N in steps of 1, both included, counting down when N < 0; with units, use `range(start, end, step: …)`. `x[i]` and `A[i, j]` are elements, counted from 0, written right after the name without a space; a vector of indices selects several (`x[i]` with i a range is a vector). `:` selects a whole row or column: `A[i, :]` is row i (a matrix of one row), `A[:, j]` column j (a vector), both plottable as data: `#graph($A[1, :]$)`. `$x[i] := …$` defines an element for each value of the range variable i, in order, as Mathcad does: the body is calculated with i standing for that value and the elements defined so far in place, so `$t[i] := i Delta""t$`, `$x[i] := tri(t[i])$`, a recurrence `$a[n] := a[n-1] + a[n-2]$` (after `$a[0] := 1$`, `$a[1] := 1$`, with `$n := 2..9$`) and powers or products up to the index, `$r[n] := at(C^n s, 0)$`, all work. Elements whose names have values are numbers – exact while the arithmetic is rational, as floats otherwise (√2 is 1.414…) – and are calculated directly, without simplifying a formula per element: a 497-lag correlation of 496 samples, `$R[l] := sum_(m=0)^(N-1) a[mod(m - l, N)] b[m]$`, takes well under a second. Elements with a name that has no value yet stay formulas. Elements not defined yet are 0; defining one past the end extends the vector. `A[i, j] := …` defines a matrix, row by row.
 /// - **Convolution:** `convolve(x, h)` of sequences and `convolve(f(τ), g(τ), τ, t)` of functions, see `convolve`. Sequences of values are convolved numerically (whole numbers exactly), so long sampled signals stay fast; functions exactly where they're piecewise polynomial.
-/// - **Operators:** `+ - * / ^ · ×`, implicit multiplication (`2 pi f C`), Typst's math operators `sqrt exp ln log sin cos tan arcsin arccos arctan sinh cosh tanh abs arg` (no import needed), the other operations from `operations` (see [Built-in operations](#built-in-operations)), your own functions.
+/// - **Vectorize:** `arrow(e)`, the arrow over an expression, calculates e element by element, as Mathcad's vectorize operator: `$arrow(R^2)$` squares each element of R, `$arrow(a b)$` multiplies two vectors elementwise (without the arrow it's their dot product), `$arrow(sin(t))$` takes each sine, and a scalar goes with every element. What works on whole arrays keeps them: the vector an index selects from (`x[k]`), `rows`, `mean`. With `range(…)`, a function returns a vector of computed length: `$K(a, b) := arrow("KKF"(a, b, range(0, rows(a) + 1)))$` has a value per lag. Typst's `arrow` needs no import.
+/// - **Operators:** `+ - * / ^ · ×`, implicit multiplication (`2 pi f C`), Typst's math operators `sqrt exp ln log sin cos tan arcsin arccos arctan sinh cosh tanh abs arg mod` and `round(x)`, `floor(x)`, `ceil(x)` (no import needed), the other operations from `operations` (see [Built-in operations](#built-in-operations)), your own functions. `mod(a, n)` and `round(x)` work as in MATLAB: `mod(-3, 5)` is 2, `round(-2.5)` is −3.
 /// - **Constants** come from solveng's `constants` module: `#import constants: pi, e, i, c` (π, Euler's e, the imaginary unit, the speed of light), then `$2 pi$`, `$#e^x$`, `$3 + 4 #i$`. Without the import `pi` is only the symbol π, a name without a value. `constant(identity, expression)` makes your own; the option `constants` says how they are shown.
 ///
 /// ## Complex numbers
@@ -151,8 +153,9 @@
 /// - **Complex numbers:** numerical polynomial roots use bounded iteration and can lose root-location accuracy near repeated or clustered roots; real-root isolation uses derivative roots to recover repeated real locations. Graphs, `compile`, numeric solving and inequalities need real values, and complex numbers have no order (`<` on them is an error).
 /// - **°C** (`degC`) is a temperature difference. Use `celsius(reading)` or `fahrenheit(reading)` for explicit absolute-temperature conversion to kelvin; temperatures in formulas like `p V = n R T` use these Kelvin values.
 /// - **Unit expressions** take whole-number powers (`#m^2`, `#s^(-1)`); fractional ones (`#m^(1/2)`) aren't units.
-/// - **Functions** can't call themselves.
-/// - **Ranges** have at most 100000 values, and their bounds and steps need values when they're defined. In math an index follows its name directly, so `a[b + c]` is an element of a – write `a dot [b + c]` or `a (b + c)` for a product.
+/// - **Functions** can't call themselves; a recurrence is an element definition, `$a[n] := a[n-1] + a[n-2]$`, calculated one element after the other.
+/// - **Direct calculation** of elements, vectorized expressions and long sums uses fractions of 64-bit numbers; past them it continues with floats. Complex values, integrals and operations on whole arrays in such a body are calculated symbolically per element instead, which is slower.
+/// - **Ranges** have at most 100000 values, and their bounds and steps need values when they're defined (`range(…)` in a function waits for its parameters). In math an index follows its name directly, so `a[b + c]` is an element of a – write `a dot [b + c]` or `a (b + c)` for a product.
 /// - **Convolution** of functions is exact for piecewise polynomials with numeric breakpoints (rect, tri, sgn, abs, cases with affine conditions, polynomials); exponentials, trigonometric functions, symbolic shifts and integrals that diverge stay the integral, evaluated numerically.
 /// - **Matrices:** names without a value are scalars, so they commute in products until they get a value (define matrices before multiplying them, or pass them to a function). Symbolic elimination treats an entry as zero only when it simplifies to 0, so entries that vanish by an identity like sin² + cos² = 1 count as nonzero. Floats count as zero within 10⁻¹³ of the largest element (times the size). Unknowns of `solve` are scalars: write a vector of unknowns as `vec(x, y)`.
 /// - **Math in a worksheet:** an equation with `=` and only known names is checked, so a formula meant as plain text that happens to use defined names (`$a^2 + b^2 = c^2$` after defining a, b and c) must hold. Put those outside the worksheet or use `#math(evaluate: false)[…]` around them.
@@ -205,15 +208,26 @@
   }
   if f == math.cases {
     let branches = ()
+    let last = c.children.len() - 1
     for (i, row) in c.children.enumerate() {
       let parts = if row.has("children") { row.children } else { (row,) }
       let at = range(parts.len()).filter(i => parts.at(i).func() == _align-point)
       if at.len() > 1 { return _err("cases: one & separates a value from its condition") }
+      // a condition or its label ("if", "otherwise") without the & before it
+      if at.len() == 0 {
+        let words = parts.filter(p => p.func() != _space and p.func() != h)
+        // quoted text after the value is a label; after an operator it's a name in the value (1 + "foo"), and ""
+        // joins a name (t""2)
+        let labelled = range(1, words.len()).any(j => _label(words.at(j)) and words.at(j).text != "" and _plain(words.at(j - 1)) not in ("+", "-", "−", "*", "∗", "·", "⋅", "×", "/", "÷"))
+        if i != last or labelled {
+          return _err("cases: & separates each value from its condition: cases(1 & \"if\" x > 0, 0 & \"otherwise\")" + if i == last { " – the last value may stand alone, without a label" } else { "" })
+        }
+      }
       let value = _src(if at.len() == 0 { row } else { parts.slice(0, at.first()).join() })
       if _E(value) { return value }
       // A condition's quoted text labels it, whatever it says: only a label leaves the default branch.
       let condition = if at.len() == 0 { () } else { parts.slice(at.first() + 1).filter(p => p.func() != _space and p.func() != h and not _label(p)) }
-      if condition.len() == 0 and i != c.children.len() - 1 { return _err("cases: only the last branch can omit its condition") }
+      if condition.len() == 0 and i != last { return _err("cases: only the last branch can omit its condition") }
       let test = if condition.len() == 0 { "1" } else { _src(condition.join()) }
       if _E(test) { return test }
       branches.push(value + ", " + test)
@@ -291,6 +305,9 @@
     if c.has("t") and c.t != none {
       let t = _src(c.t)
       if _E(t) { return t }
+      // content put in from code (#literal(-3), 1.5 dot 10^(-7)) is raised as a whole
+      let whole = c.base.func() == std.math.equation or (c.base.func() == text and c.base.text.starts-with(regex("[-−]")))
+      out = if whole { "(" + out + ")" } else { out }
       out += "^(" + t + ")"
     }
     for k in ("tl", "tr", "bl", "br") { if c.has(k) and c.at(k) != none { return _err("not a formula") } }
@@ -301,6 +318,12 @@
   if f == math.op {
     let name = _plain(c.text).trim()
     return if name == "d" { "dif" } else { "⦇" + name + "⦈" }
+  }
+  // arrow(e), the arrow over an expression: Mathcad's vectorize, e element by element
+  if f == math.accent {
+    if str(c.accent) not in ("\u{20d7}", "→") { return _err("not a formula") }
+    let b = _src(c.base)
+    return if _E(b) { b } else { "⦇vectorize⦈(" + b + ")" }
   }
   if f == math.root {
     let r = _src(c.radicand)
@@ -509,11 +532,12 @@
   }
   let space(x) = x == none or x.func() == _space
   let word(x) = if x.has("text") and type(x.text) == str { x.text } else { none }
-  // y_A(x): Typst sets the (x) in the subscript, solveng reads the call of y_A – shown as it is calculated
+  // y_A(x) and y_g[k]: Typst sets the (x) or [k] in the subscript, solveng reads the call of y_A or the element
+  // of y_g – shown as it is calculated, after the subscripted name
   if f == math.attach and c.at("b", default: none) != none and c.b.has("children") {
     let b = c.b.children
     let group = b.last()
-    if b.len() > 1 and group.func() == math.lr and _plain(group).starts-with("(") and b.slice(0, -1).any(x => not space(x)) {
+    if b.len() > 1 and group.func() == math.lr and (_plain(group).starts-with("(") or _plain(group).starts-with("[")) and b.slice(0, -1).any(x => not space(x)) {
       let fields = c.fields()
       let base = fields.remove("base")
       let _ = fields.remove("b")
@@ -597,6 +621,12 @@
     return math.lr(..fields, _restyle(body, cf))
   }
   if f == math.frac { return math.frac(_restyle(c.num, cf), _restyle(c.denom, cf)) }
+  if f == math.accent {
+    let fields = c.fields()
+    let base = fields.remove("base")
+    let accent = fields.remove("accent")
+    return math.accent(_restyle(base, cf), accent, ..fields)
+  }
   if f == math.root { return math.root(c.at("index", default: none), _restyle(c.radicand, cf)) }
   c
 }
@@ -671,17 +701,20 @@
   }
   _line-response((env: _env(s), out: raw), _env(s), source).out
 }
-// one line: calculated in the state, shown with view(out) (in context)
-#let _calc(src, cf, view) = {
+// one line: calculated in the state, shown with view(out, cf) (in context)
+#let _calc(src, cf, block, view) = {
   let req = (src: src, cfg: _req-cfg(cf))
   _st.update(s => _run(s, req))
+  // The context captures nothing read from state (cf is read inside, view mustn't capture it): its place is then
+  // the same in every layout pass, and get() gives the state after this line, not the document's final state.
   context {
+    let cf = _cf.get() + (block: block)
     let s = _st.get()
     let last = s.at("last", default: none)
     let belongs = type(last) == dictionary and last.at("operation", default: none) == "line" and last.at("source", default: none) == src
     // Measurement can discard state updates while still evaluating contexts. In
     // that case calculate this equation locally instead of rendering another
     // operation's last result. Keep state updates outside the context for convergence.
-    view(if belongs { _calculation-out(s, src) } else { _run(s, req).last })
+    view(if belongs { _calculation-out(s, src) } else { _run(s, (src: src, cfg: _req-cfg(cf))).last }, cf)
   }
 }

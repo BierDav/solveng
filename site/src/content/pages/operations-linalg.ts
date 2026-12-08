@@ -47,7 +47,7 @@ $u[k] := 5 #V sin(2 pi f at(t, k))$
           caption: "20 samples at 1 kHz. Push the frequency toward 500 Hz – half the sample rate – and the dots stop looking like a sine. At 950 Hz they trace a slow 50 Hz wave, upside down: that's aliasing.",
         },
       },
-      { md: "`k := 0 .. N - 1` is a *range variable*, as Mathcad writes it: unlike `range`, it **includes** its end. Used as an index, `u[k] := …` defines one element for each value of k." },
+      { md: "`k := 0 .. N - 1` is a *range variable*, as Mathcad writes it: unlike `range`, it **includes** its end. Used as an index, `u[k] := …` defines one element for each value of k, in order, with the elements defined so far in place." },
       {
         params: [
           { name: "start", type: "expression", default: "0", md: "The first value; with a single argument, that argument is `end` and the range starts at 0." },

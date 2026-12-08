@@ -1,6 +1,6 @@
 #let _operation-displays = state("solveng-binding-displays", (:))
 #let _operation-display(name, shown) = _operation-displays.update(d => { d.insert("operation:" + name, shown); d })
-/// Shorthands for solveng's operations in math: `tri`, `rect`, `sgn`, `floor`, `ceil`, `convolve`, `range`, `at`, `Re`, `Im`, `conj`, `laplace`, ….
+/// Shorthands for solveng's operations in math: `tri`, `rect`, `sgn`, `floor`, `ceil`, `round`, `mod`, `convolve`, `range`, `at`, `Re`, `Im`, `conj`, `laplace`, ….
 ///
 /// Import only the ones you use, where you use them: `#import operations: tri, sgn`. Typst imports are lexical, so
 /// they apply to that file or block and the ones nested in it; nothing comes along with
@@ -169,6 +169,27 @@
 /// -> integer
 #let ceil = [#math.op("ceil")<solveng-builtin-operation>]
 
+/// The nearest integer, halves away from zero as in MATLAB: `round(x)`.
+///
+/// `$round(2.5) =>$` is 3 and `$round(-2.5) =>$` is −3. The argument and result are unitless. Typst's own
+/// `round(x)` in math, written ⌊x⌉, is the same operation and needs no import. Its derivative stays symbolic.
+///
+/// - x (number): Unitless real value.
+/// -> integer
+#let round = [#math.op("round")<solveng-builtin-operation>]
+
+/// The remainder of a division, with the sign of the divisor as in MATLAB: `mod(a, n)` is a − n⌊a/n⌋.
+///
+/// For a positive n the result is from 0 up to n, also for a negative a: `$mod(-3, 5) =>$` is 2, which makes
+/// it the index of a cyclic shift, `$x[mod(k - l, N)]$`. `mod(a, 0)` is a. Both arguments have the same unit
+/// (`mod(7 #m, 3 #m)` is 1 m). Typst's own `mod` in math is the same operation and needs no import; to define a
+/// function of that name, write it as a name, `"mod"(…) := …`.
+///
+/// - a (number): The dividend.
+/// - n (number): The divisor.
+/// -> number
+#let mod = [#math.op("mod")<solveng-builtin-operation>]
+
 /// Factorial of a nonnegative integer: `factorial(k)`.
 ///
 /// Zero factorial is 1. Values through 33! are exact; larger values can be
@@ -330,7 +351,9 @@
 /// Values from start to end, as Typst's range: `range(end)`, `range(start, end, step: 1)`, the end left out.
 ///
 /// `$range(0, 1, step: 1/4)$` is `vec(0, 1/4, 1/2, 3/4)`. Values may have a unit, then the step needs it too:
-/// `$range(0 #s, 1 #s, step: 250 ms)$`. The bounds and the step need values when the range is defined. A
+/// `$range(0 #s, 1 #s, step: 250 ms)$`. The bounds and the step need values when the range is calculated: in a
+/// function they may depend on its parameters, `$K(a) := arrow(f(a, range(0, rows(a))))$` gives a vector of
+/// the length of its argument (see [Vectorize](#vectorize)). A
 /// range variable, as Mathcad writes it, includes the end: `$i := 0 .. N$` (or `0...N`) counts from 0 to N in
 /// steps of 1. Used as an index, `$x[i] := tri(t[i])$` defines an element for each value. In Typst code
 /// (`#for i in range(5)`), `range` stays Typst's own.
@@ -475,8 +498,10 @@
 /// Inclusive integer sum: `sum(expression, index, lower, upper)`.
 ///
 /// The index is local and unitless. Bounds are unitless integers; the upper bound may be
-/// `infinity`. In math use `sum_(k=0)^10 k^2`. Small finite sums simplify exactly;
-/// infinite sums stay symbolic with `->` and are evaluated for `=` and graphs.
+/// `infinity`. In math use `sum_(k=0)^10 k^2`. Finite sums of fewer than 256 terms simplify exactly; longer
+/// finite sums of known terms are added term by term, exactly while the terms are rational and as floats
+/// otherwise, reading vectors in place (a 496-term correlation for each of 497 lags takes well under a second).
+/// Infinite sums stay symbolic with `->` and are evaluated for `=` and graphs.
 /// Piecewise linear signals are counted directly between their corners. Other numerical
 /// sums use a shrinking-tail convergence estimate and report an error after 100000 terms.
 /// - expression (expression): Summand; it may carry units.
@@ -484,6 +509,19 @@
 /// - lower (expression): Inclusive lower integer bound.
 /// - upper (expression): Inclusive upper integer bound, or `infinity`.
 // @builtin sum
+
+/// Vectorize, Mathcad's arrow over an expression: `arrow(e)` calculates e element by element.
+///
+/// Every vector or matrix that arithmetic or a function of numbers works on in e stands for its element, the
+/// same element of each, and a scalar for every element: `$arrow(R^2)$` squares each element,
+/// `$arrow(a b)$` multiplies elementwise (without the arrow, `a b` of two vectors is their dot product),
+/// `$arrow(sin(t))$` takes the sine of each. What works on whole arrays keeps them: the array an index selects
+/// from (`x[k]`), `rows`, `mean` and the other operations on vectors. The arrays need one size, which the
+/// result has. With a `range(…)` in it, a function returns a vector of computed length:
+/// `$K(a, b) := arrow(R(a, b, range(0, rows(a))))$`. Typst's `arrow` needs no import; it waits for names
+/// without a value.
+/// - expression (expression): What to calculate element by element.
+// @builtin vectorize
 
 /// Unilateral Laplace transform: `laplace(expression, variable, result-variable)`.
 ///
