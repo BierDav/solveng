@@ -371,9 +371,19 @@ impl Compiler<'_> {
     fn slot(&self, n: &str) -> Option<usize> {
         self.scope.iter().rev().find(|(s, _)| s == n).map(|(_, slot)| *slot)
     }
-    /// Whether `e` depends on an index or on the array being defined.
+    /// Whether `e` depends on an index or on the array being defined; on an index also through the definitions
+    /// of its names (y := m + 1 in a sum over m).
     fn depends(&self, e: &Expr) -> bool {
-        e.syms().iter().any(|n| self.slot(n).is_some() || self.target == Some(n.as_str()))
+        let names = e.syms();
+        if names.iter().any(|n| self.target == Some(n.as_str())) { return true; }
+        let mut seen = BTreeSet::new();
+        let mut todo: Vec<String> = names.into_iter().collect();
+        while let Some(n) = todo.pop() {
+            if self.slot(&n).is_some() { return true; }
+            if !seen.insert(n.clone()) { continue; }
+            if let Some(v) = self.env.and_then(|env| env.vars.get(&n)) { todo.extend(v.expr.syms()); }
+        }
+        false
     }
     /// What `e` is with the values of its names put in, simplified.
     fn bound(&self, e: &Expr) -> Option<Expr> {
