@@ -109,7 +109,8 @@ impl V {
     fn add(self, o: V) -> Option<V> {
         match (self, o) {
             (V::I(a), V::I(b)) => a.checked_add(b).map(V::I).or_else(|| V::from(self.num().add(o.num()))),
-            (V::F(a), V::F(b)) => finite(a + b),
+            // with a float, as Num calculates it: both as floats (an exact 0 in a sum of samples, padding)
+            (V::F(_), _) | (_, V::F(_)) => finite(self.f() + o.f()),
             _ => match (self.small(), o.small()) {
                 (Some((a, b)), Some((c, d))) => {
                     let g = gcd(b as u64, d as u64) as i64;
@@ -127,7 +128,7 @@ impl V {
     fn mul(self, o: V) -> Option<V> {
         match (self, o) {
             (V::I(a), V::I(b)) => a.checked_mul(b).map(V::I).or_else(|| V::from(self.num().mul(o.num()))),
-            (V::F(a), V::F(b)) => finite(a * b),
+            (V::F(_), _) | (_, V::F(_)) => finite(self.f() * o.f()),
             _ => match (self.small(), o.small()) {
                 (Some((a, b)), Some((c, d))) => {
                     let (g1, g2) = (gcd(a.unsigned_abs(), d as u64) as i64, gcd(c.unsigned_abs(), b as u64) as i64);
@@ -273,6 +274,7 @@ impl Values {
 }
 
 /// An array read by index: one with values, its row or column picked by an index, or the array being defined.
+#[derive(Clone)]
 enum Arr {
     Values(Rc<Values>),
     Row(Rc<Values>, Box<Node>),
@@ -280,6 +282,7 @@ enum Arr {
     Target,
 }
 
+#[derive(Clone)]
 enum Node {
     K(V),
     Slot(usize),
@@ -293,7 +296,166 @@ enum Node {
     Cmp(Vec<Node>, Vec<Rel>),
     Cases(Vec<(Node, Node)>),
     At(Arr, Box<Node>, Option<Box<Node>>),
-    Sum(usize, Box<Node>, Box<Node>, Box<Node>),
+    /// The sum's slot, bounds and body, and the body as a [`Plan`] where it is one.
+    Sum(usize, Box<Node>, Box<Node>, Box<Node>, Option<Box<Plan>>),
+}
+
+/// A sum's body as a product of factors – each one either independent of the sum's index or an element of an array
+/// at indices affine in it (a·k + b, or mod(a·k + b, m)) – run as a loop over the index: the independent parts once
+/// per run, then per term integer index arithmetic and the reads. Correlations, convolutions, dot products are of
+/// this form. The arithmetic of the values is the same, in the same order, as running the body term by term.
+#[derive(Clone)]
+struct Plan {
+    factors: Vec<Factor>,
+}
+
+#[derive(Clone)]
+enum Factor {
+    Fixed(Node),
+    Read(Read),
+}
+
+/// An element read at indices in the sum's index.
+#[derive(Clone)]
+struct Read {
+    arr: Arr,
+    i: Ix,
+    j: Option<Ix>,
+}
+
+/// slope · k + the sum of `offset` (each independent of k), then mod `modulo` when there is one.
+#[derive(Clone)]
+struct Ix {
+    slope: i64,
+    offset: Vec<Node>,
+    modulo: Option<Node>,
+}
+
+/// Whether `n` reads slot `s`.
+fn reads(n: &Node, s: usize) -> bool {
+    let arr = |a: &Arr| match a { Arr::Row(_, k) | Arr::Col(_, k) => reads(k, s), _ => false };
+    match n {
+        Node::K(_) => false,
+        Node::Slot(x) => *x == s,
+        Node::Add(v) | Node::Mul(v) | Node::Extreme(_, v) | Node::Cmp(v, _) => v.iter().any(|x| reads(x, s)),
+        Node::Pow(a, b) | Node::Mod(a, b) => reads(a, s) || reads(b, s),
+        Node::F(_, a) => reads(a, s),
+        Node::Cases(v) => v.iter().any(|(a, b)| reads(a, s) || reads(b, s)),
+        Node::At(a, i, j) => arr(a) || reads(i, s) || j.as_ref().is_some_and(|j| reads(j, s)),
+        Node::Sum(_, lo, hi, body, _) => reads(lo, s) || reads(hi, s) || reads(body, s),
+    }
+}
+
+impl Plan {
+    /// The plan of a sum over slot `s` with this body, None where the body isn't of that form.
+    fn of(body: &Node, s: usize) -> Option<Plan> {
+        let factors: Vec<&Node> = match body { Node::Mul(fs) if !fs.is_empty() => fs.iter().collect(), n => vec![n] };
+        let mut out = vec![];
+        for f in factors {
+            out.push(if !reads(f, s) {
+                Factor::Fixed(f.clone())
+            } else {
+                let Node::At(arr, i, j) = f else { return None };
+                if matches!(arr, Arr::Target) || matches!(arr, Arr::Row(_, k) | Arr::Col(_, k) if reads(k, s)) { return None; }
+                Factor::Read(Read { arr: arr.clone(), i: Ix::of(i, s)?, j: match j { Some(j) => Some(Ix::of(j, s)?), None => None } })
+            });
+        }
+        out.iter().any(|f| matches!(f, Factor::Read(_))).then_some(Plan { factors: out })
+    }
+
+    /// The sum from `lo` to `hi`; None where the plan can't take this run (an offset that isn't a whole number, an
+    /// index past 64 bits), and where the run fails: the caller then runs the body term by term, which decides.
+    fn run(&self, s: usize, lo: i64, hi: i64, slots: &mut [V], target: &dyn Fn(usize, usize) -> Option<V>) -> Option<V> {
+        // the parts without k, once
+        struct Prepared { slope: i64, offset: i64, modulo: Option<V> }
+        let prepare = |ix: &Ix, slots: &mut [V]| -> Option<Prepared> {
+            let mut offset: i64 = 0;
+            for t in &ix.offset {
+                let V::I(v) = run(t, slots, target)? else { return None };
+                offset = offset.checked_add(v)?;
+            }
+            let modulo = match &ix.modulo { Some(m) => Some(run(m, slots, target)?), None => None };
+            Some(Prepared { slope: ix.slope, offset, modulo })
+        };
+        enum Ready<'a> { Fixed(V), Read(&'a Arr, Option<usize>, Prepared, Option<Prepared>) }
+        let mut ready = Vec::with_capacity(self.factors.len());
+        for f in &self.factors {
+            ready.push(match f {
+                Factor::Fixed(n) => Ready::Fixed(run(n, slots, target)?),
+                Factor::Read(r) => {
+                    let key = match &r.arr { Arr::Row(_, k) | Arr::Col(_, k) => Some(run(k, slots, target)?.index()?), _ => None };
+                    let j = match &r.j { Some(j) => Some(prepare(j, slots)?), None => None };
+                    Ready::Read(&r.arr, key, prepare(&r.i, slots)?, j)
+                }
+            });
+        }
+        let index = |p: &Prepared, k: i64| -> Option<usize> {
+            let x = V::I(p.slope.checked_mul(k)?.checked_add(p.offset)?);
+            match p.modulo { Some(m) => v_modulo(x, m)?.index(), None => x.index() }
+        };
+        let mut acc = V::I(0);
+        for k in lo..=hi {
+            let mut product: Option<V> = None;
+            for f in &ready {
+                let v = match f {
+                    Ready::Fixed(v) => *v,
+                    Ready::Read(arr, key, i, j) => {
+                        let i = index(i, k)?;
+                        let j = match j { Some(j) => Some(index(j, k)?), None => None };
+                        match (arr, j) {
+                            (Arr::Values(a), None) if a.cols == 1 => a.get(i, 0)?,
+                            (Arr::Values(a), Some(j)) => a.get(i, j)?,
+                            (Arr::Col(a, _), None) => a.get(i, (*key)?)?,
+                            (Arr::Row(a, _), None) => a.get((*key)?, i)?,
+                            _ => return None,
+                        }
+                    }
+                };
+                product = Some(match product { None => v, Some(p) => p.mul(v)? });
+            }
+            acc = acc.add(product?)?;
+        }
+        // the slot as the term by term run leaves it
+        if hi >= lo { slots[s] = V::I(hi); }
+        Some(acc)
+    }
+}
+
+impl Ix {
+    fn of(n: &Node, s: usize) -> Option<Ix> {
+        let (n, modulo) = match n {
+            Node::Mod(a, m) if !reads(m, s) => (&**a, Some((**m).clone())),
+            n => (n, None),
+        };
+        let mut ix = Ix { slope: 0, offset: vec![], modulo };
+        ix.add(n, s, 1)?;
+        Some(ix)
+    }
+    /// Adds scale · n, None where n isn't affine in slot s with a whole slope.
+    fn add(&mut self, n: &Node, s: usize, scale: i64) -> Option<()> {
+        if !reads(n, s) {
+            self.offset.push(if scale == 1 { n.clone() } else { Node::Mul(vec![Node::K(V::I(scale)), n.clone()]) });
+            return Some(());
+        }
+        match n {
+            Node::Slot(_) => self.slope = self.slope.checked_add(scale)?,
+            Node::Add(ts) => for t in ts { self.add(t, s, scale)?; },
+            Node::Mul(fs) => {
+                let mut scale = scale;
+                let mut inner = None;
+                for f in fs {
+                    match f {
+                        Node::K(V::I(c)) => scale = scale.checked_mul(*c)?,
+                        f if inner.is_none() => inner = Some(f),
+                        _ => return None,
+                    }
+                }
+                self.add(inner?, s, scale)?;
+            }
+            _ => return None,
+        }
+        Some(())
+    }
 }
 
 /// At most this many terms in one run of a sum.
@@ -561,7 +723,8 @@ impl Compiler<'_> {
                 let body = self.node(body);
                 self.scope.pop();
                 let (body, d) = body?;
-                (Node::Sum(slot, Box::new(lo), Box::new(hi), Box::new(body)), d)
+                let plan = Plan::of(&body, slot).map(Box::new);
+                (Node::Sum(slot, Box::new(lo), Box::new(hi), Box::new(body), plan), d)
             }
             _ => return None,
         })
@@ -580,8 +743,10 @@ fn run(n: &Node, slots: &mut [V], target: &dyn Fn(usize, usize) -> Option<V>) ->
             acc
         }
         Node::Mul(fs) => {
-            let mut acc = V::I(1);
-            for f in fs {
+            // the first factor itself: 1 · x is x, exact or not
+            let Some((first, rest)) = fs.split_first() else { return Some(V::I(1)) };
+            let mut acc = run(first, slots, target)?;
+            for f in rest {
                 acc = acc.mul(run(f, slots, target)?)?;
             }
             acc
@@ -626,11 +791,13 @@ fn run(n: &Node, slots: &mut [V], target: &dyn Fn(usize, usize) -> Option<V>) ->
                 _ => return None,
             }
         }
-        Node::Sum(s, lo, hi, body) => {
+        Node::Sum(s, lo, hi, body, plan) => {
             let (lo, hi) = (run(lo, slots, target)?, run(hi, slots, target)?);
             let whole = |v: V| match v { V::I(i) => Some(i), _ => v.num().as_int() };
             let (lo, hi) = (whole(lo)?, whole(hi)?);
             if i128::from(hi) - i128::from(lo) >= TERMS { return None; }
+            if hi < lo { return Some(V::I(0)); }
+            if let Some(v) = plan.as_ref().and_then(|p| p.run(*s, lo, hi, slots, target)) { return Some(v); }
             let mut acc = V::I(0);
             for k in lo..=hi {
                 slots[*s] = V::I(k);
@@ -639,4 +806,105 @@ fn run(n: &Node, slots: &mut [V], target: &dyn Fn(usize, usize) -> Option<V>) ->
             acc
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::expr::{Expr, Val};
+
+    fn strip(n: &mut Node) {
+        match n {
+            Node::Sum(_, lo, hi, body, plan) => {
+                *plan = None;
+                strip(lo);
+                strip(hi);
+                strip(body);
+            }
+            Node::Add(v) | Node::Mul(v) | Node::Extreme(_, v) | Node::Cmp(v, _) => v.iter_mut().for_each(strip),
+            Node::Pow(a, b) | Node::Mod(a, b) => {
+                strip(a);
+                strip(b);
+            }
+            Node::F(_, a) => strip(a),
+            Node::Cases(v) => v.iter_mut().for_each(|(a, b)| {
+                strip(a);
+                strip(b);
+            }),
+            Node::At(arr, i, j) => {
+                if let Arr::Row(_, k) | Arr::Col(_, k) = arr { strip(k); }
+                strip(i);
+                if let Some(j) = j { strip(j); }
+            }
+            Node::K(_) | Node::Slot(_) => {}
+        }
+    }
+    fn has_plan(n: &Node) -> bool {
+        matches!(n, Node::Sum(_, _, _, _, Some(_))) || match n {
+            Node::Sum(_, _, _, b, _) | Node::F(_, b) => has_plan(b),
+            Node::Add(v) | Node::Mul(v) => v.iter().any(has_plan),
+            _ => false,
+        }
+    }
+    fn sym(n: &str) -> Expr { Expr::Sym(n.into()) }
+    fn int(i: i128) -> Expr { Expr::C(Val::num(Num::int(i))) }
+    fn num(n: Num) -> Expr { Expr::C(Val::num(n)) }
+    fn at(a: Expr, i: Expr) -> Expr { Expr::Op(Op::At, vec![a, i]) }
+    fn modulo(a: Expr, m: Expr) -> Expr { Expr::Op(Op::Mod, vec![a, m]) }
+    fn sum(body: Expr, lo: Expr, hi: Expr) -> Expr { Expr::Sum(Box::new(body), "k".into(), Box::new(lo), Box::new(hi)) }
+    fn add(v: Vec<Expr>) -> Expr { Expr::Add(v) }
+    fn mul(v: Vec<Expr>) -> Expr { Expr::Mul(v) }
+    fn vector(v: &[Num]) -> Expr { Expr::Vector(v.iter().map(|n| num(*n)).collect()) }
+    fn same(a: &Option<Sc>, b: &Option<Sc>) -> bool {
+        match (a, b) {
+            (Some(a), Some(b)) => a.d == b.d && match (a.v, b.v) {
+                (Num::R(x), Num::R(y)) => x == y,
+                (Num::F(x), Num::F(y)) => x.to_bits() == y.to_bits(),
+                _ => false,
+            },
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
+    /// A sum run as a loop gives exactly what running its body term by term gives, bit for bit, and fails where
+    /// that fails.
+    #[test]
+    fn plans_calculate_as_the_terms_do() {
+        let n = 23i64;
+        let floats: Vec<Num> = (0..n).map(|k| Num::F(((k * 37 % 11) as f64 - 5.3) / 7.1)).collect();
+        let others: Vec<Num> = (0..n).map(|k| Num::F(((k * 13 % 7) as f64 + 0.25).sqrt())).collect();
+        // exact zeros around floats, as a padded sequence
+        let padded: Vec<Num> = (0..3 * n).map(|k| if k < n || k >= 2 * n { Num::ZERO } else { floats[(k - n) as usize] }).collect();
+        let fractions: Vec<Num> = (0..n).map(|k| Num::R(Rat::new(k as i128 * 3 - 7, k as i128 % 5 + 2).unwrap())).collect();
+        let big: Vec<Num> = (0..n).map(|k| Num::int(i64::MAX as i128 / 3 - k as i128)).collect();
+        let (a, b, p, q, g) = (vector(&floats), vector(&others), vector(&padded), vector(&fractions), vector(&big));
+        let i = || sym("i");
+        let bodies = vec![
+            // the periodic correlation: mod(k − i, n)
+            sum(mul(vec![at(a.clone(), modulo(add(vec![sym("k"), mul(vec![int(-1), i()])]), int(n as i128))), at(b.clone(), sym("k"))]), int(0), int(n as i128 - 1)),
+            // the aperiodic one over a padded sequence: exact zeros times floats
+            sum(mul(vec![at(p.clone(), add(vec![sym("k"), mul(vec![int(-1), i()]), int(2 * n as i128 - 2)])), at(a.clone(), sym("k"))]), int(0), int(n as i128 - 1)),
+            // exact fractions, a factor without k, a slope of −2 and a negative modulus
+            sum(mul(vec![num(Num::R(Rat::new(2, 3).unwrap())), at(q.clone(), modulo(add(vec![mul(vec![int(-2), sym("k")]), i()]), int(-(n as i128)))), at(q.clone(), sym("k"))]), int(0), i()),
+            // products past 64 bits
+            sum(mul(vec![at(g.clone(), sym("k")), at(g.clone(), modulo(add(vec![sym("k"), i()]), int(n as i128)))]), int(0), int(4)),
+            // an index past the end for large i: fails both ways
+            sum(at(a.clone(), add(vec![sym("k"), i()])), int(0), int(5)),
+            // a sum in a sum's factor
+            sum(mul(vec![at(b.clone(), sym("k")), sum(at(a.clone(), sym("k")), int(0), i())]), int(0), int(3)),
+        ];
+        let units = crate::units::Units::default();
+        for (number, body) in bodies.iter().enumerate() {
+            let program = compile(body, &["i".to_string()], None, &units, None).unwrap_or_else(|| panic!("body {number} doesn't compile"));
+            assert!(has_plan(&program.node), "body {number} has no plan");
+            let mut terms = Program { node: program.node.clone(), ..program };
+            strip(&mut terms.node);
+            let program = compile(body, &["i".to_string()], None, &units, None).unwrap();
+            for i in 0..n as i128 {
+                let (planned, termwise) = (program.run(&[i], &|_, _| None), terms.run(&[i], &|_, _| None));
+                assert!(same(&planned, &termwise), "body {number} at {i}: {planned:?} as a loop, {termwise:?} term by term");
+            }
+        }
+    }
 }
