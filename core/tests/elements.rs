@@ -146,6 +146,35 @@ fn a_long_correlation_is_fast() {
 }
 
 #[test]
+fn an_aperiodic_correlation_with_extremes_in_its_bounds_is_fast() {
+    // S[s] = Σ a[k − s + N − 1] b[k] over the overlap, k from max(0, s − N + 1) to N − 1 + min(0, s − N + 1): the
+    // 2N − 1 lags of kkf_aper, 991 for 496 samples
+    let n = 496;
+    let ((va, a), (vb, b)) = (chips(n, 5), chips(n, 6));
+    let mut env = Env::default();
+    ok(&mut env, &format!("N := {n}"));
+    ok(&mut env, &format!("a := {va}"));
+    ok(&mut env, &format!("b := {vb}"));
+    ok(&mut env, "s := 0..2 N - 2");
+    let start = Instant::now();
+    ok(&mut env, "S[s] := sum_(k=max(0, s - N + 1))^(N - 1 + min(0, s - N + 1)) a[k - s + N - 1] b[k]");
+    let took = start.elapsed();
+    // generous: a debug build, a busy machine; element by element symbolically it took seconds natively
+    assert!(took < Duration::from_secs(20), "{took:?}");
+    let n = n as i64;
+    let want: Vec<f64> = (0..2 * n - 1).map(|s| {
+        let sigma = s - n + 1;
+        (sigma.max(0)..n + sigma.min(0)).map(|k| a[(k - sigma) as usize] * b[k as usize]).sum()
+    }).collect();
+    assert!(close(&nums(&env, "S"), &want));
+    // calculated, not kept as formulas: every element is a number, exact for whole numbers
+    assert!(elements(&env.vars["S"].expr).iter().all(|e| matches!(e, Expr::C(v) if v.v.is_exact())));
+    // max and min of values with different units are a problem, as they are symbolically
+    ok(&mut env, "t := 0..2");
+    assert!(err(&mut env, "u[t] := max(t, [1 m])").contains("matching units"));
+}
+
+#[test]
 fn vectorize_calculates_element_by_element() {
     let mut env = Env::default();
     ok(&mut env, "R := vec(1, 2, 3)");
@@ -337,6 +366,8 @@ fn direct_elements_agree_with_the_symbolic_calculation() {
         "v[i] v[mod(i + 1, 8)] - v[7 - i]", "sum_(k=0)^i v[k]", "sum_(k=0)^7 v[k] v[mod(k - i, 8)] / 8",
         "sum_(k=0)^i sum_(j=0)^k (j - i)", "A[mod(i, 2), mod(i, 3)] + rows(A) + cols(A)", "A[1, :][0, mod(i, 3)] + A[:, mod(i, 3)][1]",
         "L[i] / [1 m] + i", "number(L[i]^2 / L[0], [1 m])", "sum_(k=0)^i L[k] / [1 m]",
+        "max(i - 3, 0) + min(2, i/3, 5 - i)", "max(v[i], v[7 - i]) - min(v[i], 1/2)", "max(L[i], [5 m]) / [1 m]",
+        "sum_(k=max(0, i - 3))^(min(7, i + 2)) v[k]",
     ] {
         ok(&mut env, &format!("x[i] := {body}"));
         ok(&mut env, &format!("F(i) := {body}"));
