@@ -41,6 +41,11 @@ impl Rat {
     pub fn int(n: i128) -> Rat {
         Rat { n, d: 1 }
     }
+    /// n/d already in lowest terms with d > 0, which the caller guarantees.
+    pub(crate) fn reduced(n: i128, d: i128) -> Rat {
+        debug_assert!(d > 0 && gcd(n, d) <= 1);
+        Rat { n, d }
+    }
     pub fn numer(self) -> i128 {
         self.n
     }

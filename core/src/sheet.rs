@@ -193,9 +193,16 @@ impl<'a> Sheet<'a> {
     // ---------- definitions ----------
 
     /// x[i] := …, A[i, j] := …: elements, as Mathcad defines them. An index that is a range variable (a name
-    /// whose value is a vector, i := 0 .. 10) defines an element for each of its values, the body calculated with
-    /// the name standing for that value; other indices are whole numbers. Elements not defined yet are 0; the
-    /// vector or matrix grows to hold the new ones and keeps its other elements.
+    /// whose value is a vector, i := 0 .. 10) defines an element for each of its values, in order; other indices
+    /// are whole numbers. Each element is the body calculated with the range variables standing for their values
+    /// and the elements defined so far in place, so a body can read earlier elements: a[n] := a[n-1] + a[n-2].
+    /// Elements not defined yet are 0; the vector or matrix grows to hold the new ones and keeps its other
+    /// elements.
+    ///
+    /// A body whose names have values is compiled once and calculated directly for each element (see
+    /// [`crate::direct`]): exact while the arithmetic is rational, as floats otherwise. What that can't do –
+    /// names without a value, operations on whole arrays, a matrix power C^n – is lowered again for each element
+    /// with the values put in, and calculated symbolically.
     fn define_elements(&mut self, n: &str, indices: &[Ast], rhs: &Ast, trail: Option<Trail>, clause: &Clause, cfg: &Cfg) -> Result<(), String> {
         if clause.solve.is_some() || !clause.substitute.is_empty() {
             return Err(format!("{n}[…] := … defines elements – solve and substitute are for whole definitions"));
@@ -223,7 +230,6 @@ impl<'a> Sheet<'a> {
         if let Some(v) = vars.iter().find(|v| vars.iter().filter(|w| w == v).count() > 1) {
             return Err(format!("{n}[{v}, {v}] := …: each index needs a range variable of its own"));
         }
-        let body = simp(&self.lower(rhs, &vars, true)?);
         // what's there already
         let old = self.env.vars.get(n).map(|v| simp(&self.env.bind_with_units(&v.expr, &BTreeSet::new(), &self.units).unwrap_or(v.expr.clone())));
         let (mut rows, mut cols, mut cells): (usize, usize, BTreeMap<(usize, usize), Expr>) = (0, 0, BTreeMap::new());
@@ -249,14 +255,35 @@ impl<'a> Sheet<'a> {
         if target_rows.checked_mul(target_cols).is_none_or(|count| count > 1_000_000) {
             return Err(format!("{n}[…] := …: the resulting array is too large (at most 1000000 elements)"));
         }
+        let matrix = indices.len() == 2;
+        // the body compiled once, the range variables its slots, where everything else in it has a value
+        let index_names: Vec<String> = [&is.0, &js.0].into_iter().map(|v| v.clone().unwrap_or_default()).collect();
+        let program = self.lower(rhs, &vars, false).ok()
+            .and_then(|body| crate::direct::compile(&body, &index_names, Some(&*self.env), &self.units, Some(n)));
         for &i in &is.1 {
             for &j in &js.1 {
-                let mut m = BTreeMap::new();
-                if let Some(v) = &is.0 { m.insert(v.clone(), expr::int(i as i128)); }
-                if let Some(v) = &js.0 { m.insert(v.clone(), expr::int(j as i128)); }
-                let e = simp(&linalg::pick(&body.subst_all(&m)));
+                let at = if matrix { format!("{n}[{i}, {j}]") } else { format!("{n}[{i}]") };
+                let direct = program.as_ref().and_then(|p| {
+                    // an element defined so far, or 0 inside the array so far
+                    let read = |r: usize, c: usize| match cells.get(&(r, c)) {
+                        Some(Expr::C(v)) => crate::direct::Sc::of_val(v),
+                        Some(_) => None,
+                        None => (r < rows && c < cols.max(1)).then(|| crate::direct::Sc::of_val(&Val::int(0))).flatten(),
+                    };
+                    p.run(&[i as i128, j as i128], &read)
+                });
+                let e = match direct {
+                    Some(v) => Expr::C(v.val()),
+                    None => {
+                        let mut values = vec![(n.to_string(), self.current(&cells, rows, cols, matrix))];
+                        if let Some(v) = &is.0 { values.push((v.clone(), expr::int(i as i128))); }
+                        if let Some(v) = &js.0 { values.push((v.clone(), expr::int(j as i128))); }
+                        self.with_values(values, |s| s.lower(rhs, &[], true)).map_err(|e| format!("{at}: {e}"))?
+                    }
+                };
+                let e = simp(&linalg::pick(&e));
                 if let Some(msg) = linalg::problem(&e) {
-                    return Err(msg);
+                    return Err(format!("{at}: {msg}"));
                 }
                 if linalg::is_array(&e) {
                     return Err(format!("{n}[…] := …: an element is a single value, not {}", Array::of(&e).unwrap().describe()));
@@ -266,13 +293,7 @@ impl<'a> Sheet<'a> {
                 cols = cols.max(j + 1);
             }
         }
-        let cols = if indices.len() == 1 { 1 } else { cols };
-        let at = |i: usize, j: usize| cells.get(&(i, j)).cloned().unwrap_or_else(|| expr::int(0));
-        let stored = if indices.len() == 1 {
-            Expr::Vector((0..rows).map(|i| at(i, 0)).collect())
-        } else {
-            linalg::matrix((0..rows).map(|i| (0..cols).map(|j| at(i, j)).collect()).collect())
-        };
+        let stored = self.current(&cells, rows, cols, matrix);
         let unit = clause.unit.clone();
         self.env.define_var(n, Var { expr: stored.clone(), ast: None, unit: unit.clone(), rel: None }, Kind::Computed, self.listed);
         self.out.defined.push(n.to_string());
@@ -288,6 +309,33 @@ impl<'a> Sheet<'a> {
             None => {}
         }
         Ok(())
+    }
+
+    /// The vector or matrix of the elements defined so far, 0 where there's none.
+    fn current(&self, cells: &BTreeMap<(usize, usize), Expr>, rows: usize, cols: usize, matrix: bool) -> Expr {
+        let at = |i: usize, j: usize| cells.get(&(i, j)).cloned().unwrap_or_else(|| expr::int(0));
+        if matrix {
+            linalg::matrix((0..rows).map(|i| (0..cols).map(|j| at(i, j)).collect()).collect())
+        } else {
+            Expr::Vector((0..rows).map(|i| at(i, 0)).collect())
+        }
+    }
+
+    /// `f` with these names standing for these values, as definitions; the worksheet's own come back after.
+    fn with_values<T>(&mut self, values: Vec<(String, Expr)>, f: impl FnOnce(&Self) -> T) -> T {
+        let mut saved = vec![];
+        for (name, e) in values {
+            let old = self.env.vars.insert(name.clone(), Var { expr: e, ast: None, unit: None, rel: None });
+            saved.push((name, old));
+        }
+        let r = f(self);
+        for (name, old) in saved.into_iter().rev() {
+            match old {
+                Some(v) => { self.env.vars.insert(name, v); }
+                None => { self.env.vars.shift_remove(&name); }
+            }
+        }
+        r
     }
 
     fn define_var(&mut self, n: &str, rhs: &Ast, trail: Option<Trail>, clause: &Clause, cfg: &Cfg) -> Result<(), String> {

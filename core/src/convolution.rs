@@ -340,7 +340,7 @@ pub(crate) fn breakpoints(e: &Expr, var: &str, out: &mut Vec<Val>) -> Option<()>
                 if !slope.is_zero() { out.push(root(&slope, &intercept, &Val::int(0))?); }
             }
         }
-        Expr::F(Func::Floor | Func::Ceil | Func::Dirac, _) | Expr::Call(..) | Expr::Derivative(..) => return None,
+        Expr::F(Func::Floor | Func::Ceil | Func::Round | Func::Dirac, _) | Expr::Call(..) | Expr::Derivative(..) => return None,
         e => for x in e.children() { breakpoints(x, var, out)?; },
     }
     Some(())
