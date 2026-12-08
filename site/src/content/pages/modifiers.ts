@@ -242,7 +242,7 @@ $abs(t) -> assume(t >= 0)$`,
         },
       },
       { h2: "Real names" },
-      { md: "With `Re`, `Im`, `conj` and `abs`, solveng already shows the general result and – where it's simpler – the one for real names, with the fewest names it needs (`for a ∈ ℝ ∧ b ∈ ℝ`). That's a sufficient condition, not a complete list. `assume` makes it the only result." },
+      { md: "With `Re`, `Im`, `conj` and `abs`, solveng already shows both results as cases where the one for real names is simpler: the real result if the fewest names it needs are real (`if a ∈ ℝ and b ∈ ℝ`), the general one otherwise. That's a sufficient condition, not a complete list. `assume` makes it the only result." },
       {
         example: {
           code: `${PKG}

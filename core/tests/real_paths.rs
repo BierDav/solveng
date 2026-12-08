@@ -28,11 +28,11 @@ fn without_assumptions_both_results_show() {
     let mut env = Env::default();
     support::run(&mut env, "S(f) := 1 + e^(-#i 2 #pi f T)");
     let general = r#"abs("1" + #svconst("euler")^(-"2" #svconst("imaginary") dot #svconst("pi") dot f dot T))^("2")"#;
-    let both = format!(r#"{general} = "4" dot cos(#svconst("pi") dot f dot T)^("2") quad "for" T in RR and f in RR"#);
+    let both = format!(r#"cases("4" dot cos(#svconst("pi") dot f dot T)^("2") & upright("if") T in RR and f in RR, {general} & upright("otherwise"))"#);
     assert_eq!(support::run(&mut env, "Psi_s(f) := abs(S(f))^2 ->").result.unwrap(), both);
     assert_eq!(result(&mut env, "Psi_s(f) ->"), both);
     // only the names the real result needs
-    assert_eq!(sym("abs(e^(#i x)) + y ->"), r#"y + abs(#svconst("euler")^(#svconst("imaginary") dot x)) = y + "1" quad "for" x in RR"#);
+    assert_eq!(sym("abs(e^(#i x)) + y ->"), r#"cases(y + "1" & upright("if") x in RR, y + abs(#svconst("euler")^(#svconst("imaginary") dot x)) & upright("otherwise"))"#);
     // nothing simpler for real unknowns: the general result alone
     assert_eq!(sym("abs(x) ->"), "abs(x)");
     assert_eq!(sym("Re(ln(z)) ->"), "Re(ln(z))");
