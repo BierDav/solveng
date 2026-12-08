@@ -270,18 +270,19 @@ fn plain_numbers_travel_compactly() {
 #[test]
 fn sums_over_vectors_with_bounds_below_256() {
     let mut env = Env::default();
-    // in an element definition: read in place, not each term copying the vector
+    // in an element definition (written out term by term, a known limit of speed, not of the result)
     let (va, a) = chips(257, 5);
     ok(&mut env, &format!("a := {va}"));
     ok(&mut env, "l := 0..256");
     ok(&mut env, "R[l] := sum_(m=0)^255 a[mod(m - l, 256)] a[m]");
     let want: Vec<f64> = (0..=256).map(|l: i64| (0..256).map(|m: i64| a[(m - l).rem_euclid(256) as usize] * a[m as usize]).sum()).collect();
     assert!(close(&nums(&env, "R"), &want));
-    // elsewhere written out as before
+    // sums of vectors' elements elsewhere, and of vectors
     ok(&mut env, "v := vec(1, 2, 3)");
     assert_eq!(support::result(&mut env, "sum_(k=0)^2 v[k] ->"), "\"6\"");
     ok(&mut env, "x := range(0, 64)");
     ok(&mut env, "X := sum_(k=0)^63 x[k] gamma(1 + k/64)");
+    assert!(num(&env, "X").is_finite() && num(&env, "X") > 0.0);
     ok(&mut env, "M := identity(30)");
     ok(&mut env, "S := sum_(k=0)^5 k M");
     assert_eq!(nums(&env, "S")[0], 15.0);
