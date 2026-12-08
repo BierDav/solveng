@@ -553,6 +553,13 @@ pub(crate) fn dimension(op: Op, args: &[Expr], sd: &dyn Fn(&str) -> Option<Dim>)
                 Ok(Some(Dim::ONE))
             }
         }
+        Op::Mod => {
+            let (a, n) = (dim(&args[0])?, dim(&args[1])?);
+            if let (Some(a), Some(n)) = (&a, &n) {
+                if a != n { return Err("mod: a and n must have the same unit".into()); }
+            }
+            Ok(n.or(a))
+        }
         Op::Median | Op::Stdev => uniform(&args[0]),
         Op::Variance => Ok(uniform(&args[0])?.map(|d| d.powi(2))),
         Op::Condition => {

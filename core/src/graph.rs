@@ -318,9 +318,9 @@ struct Read {
     eq: String,
 }
 
-/// The functions that jump: rect, sgn, floor and ceil, which are piecewise like cases.
+/// The functions that jump: rect, sgn, floor, ceil and round, which are piecewise like cases.
 fn jumps(e: &Expr) -> bool {
-    matches!(e, Expr::Cases(_) | Expr::F(Func::Rect | Func::Sgn | Func::Floor | Func::Ceil, _))
+    matches!(e, Expr::Cases(_) | Expr::F(Func::Rect | Func::Sgn | Func::Floor | Func::Ceil | Func::Round, _))
 }
 
 /// Which piece of each jumping part holds: the branch of a case, the region rect's or sgn's argument is in,
@@ -333,11 +333,12 @@ fn branches(e: &Expr, vars: &dyn Fn(&str) -> Option<f64>, selected: &mut Vec<(bo
             selected.push((true, branch.unwrap_or(usize::MAX)));
             if let Some(i) = branch { branches(&v[i].0, vars, selected); }
         }
-        Expr::F(f @ (Func::Rect | Func::Sgn | Func::Floor | Func::Ceil), a) => {
+        Expr::F(f @ (Func::Rect | Func::Sgn | Func::Floor | Func::Ceil | Func::Round), a) => {
             let piece = eval_f(a, vars).filter(|u| u.is_finite()).map_or(usize::MAX, |u| match f {
                 Func::Rect => (u.abs() - 0.5).total_cmp(&0.0) as usize,
                 Func::Sgn => u.total_cmp(&0.0) as usize,
                 Func::Floor => u.floor() as i64 as usize,
+                Func::Round => u.round() as i64 as usize,
                 _ => u.ceil() as i64 as usize,
             });
             selected.push((false, piece));

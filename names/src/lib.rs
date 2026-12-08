@@ -5,7 +5,7 @@ use unicode_normalization::UnicodeNormalization;
 pub const OPERATIONS: &[&str] = &[
     "jacobian", "hessian", "taylor", "lsolve", "eigenvals", "singularvals", "cond", "median", "variance", "stdev", "pnorm", "qnorm", "linterp", "linfit", "dft", "idft", "gamma", "erf", "besselj", "celsius", "fahrenheit", "polyroots", "minimize", "odesolve",
     "atan2", "min", "max", "mean", "prod", "sqrt", "exp", "ln", "log", "sin", "cos", "tan", "sinc", "cosc", "tanc", "asin", "acos", "atan", "sinh", "cosh", "tanh", "abs",
-    "arcsin", "arccos", "arctan", "diff", "integrate", "laplace", "invlaplace", "sum", "vec", "at", "rect", "tri", "sgn", "floor", "ceil", "factorial", "Re", "Im", "conj", "arg", "number", "cases",
+    "arcsin", "arccos", "arctan", "diff", "integrate", "laplace", "invlaplace", "sum", "vec", "at", "rect", "tri", "sgn", "floor", "ceil", "round", "mod", "vectorize", "factorial", "Re", "Im", "conj", "arg", "number", "cases",
     "mat", "det", "tr", "norm", "rank", "identity", "rows", "cols", "convolve", "range", "dirac",
 ];
 

@@ -583,13 +583,22 @@ impl<'a> Lower<'a> {
                 _ => (Some(args[0]), args[1]),
             };
             let end = self.raw(end)?;
+            // bounds that depend on a function's parameters: kept until they have values, f(n) := range(0, n)
+            let unknown = |lo: &Self, e: &Expr| lo.env.bind_with_units(e, &lo.params, lo.units).is_ok_and(|b| b.syms().iter().any(|n| lo.params.contains(n)));
+            let start_raw = start.map(|a| self.raw(a)).transpose()?;
+            let step_raw = bound.named.get("step").map(|s| self.raw(s)).transpose()?;
+            if [Some(&end), start_raw.as_ref(), step_raw.as_ref()].into_iter().flatten().any(|e| unknown(self, e)) {
+                let mut args = vec![start_raw.unwrap_or_else(|| expr::int(0)), end];
+                args.extend(step_raw);
+                return self.op(Op::Range, args);
+            }
             let end = self.known(&end, "range: the end")?;
-            let start = match start {
-                Some(a) => { let a = self.raw(a)?; self.known(&a, "range: the start")? }
+            let start = match start_raw {
+                Some(a) => self.known(&a, "range: the start")?,
                 None => Val::new(Num::ZERO, end.d.clone()),
             };
-            let step = match bound.named.get("step") {
-                Some(s) => { let s = self.raw(s)?; Some(self.known(&s, "range: the step")?) }
+            let step = match step_raw {
+                Some(s) => Some(self.known(&s, "range: the step")?),
                 None => None,
             };
             return range(start, end, step, false);

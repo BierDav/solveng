@@ -67,6 +67,14 @@ pub enum Op {
     Celsius,
     Fahrenheit,
     Polyroots,
+    /// mod(a, n): a − n⌊a/n⌋, the remainder with the sign of n (MATLAB's mod); mod(a, 0) is a.
+    Mod,
+    /// arrow(e): e element by element – every vector or matrix in it that arithmetic or a function of numbers
+    /// works on is taken element by element (see [`vectorize`]).
+    Vectorize,
+    /// range(start, end, step: s): the values from start up to, not including, end; kept until its bounds have
+    /// values.
+    Range,
 }
 
 /// The functions on matrices, by name.
@@ -107,6 +115,8 @@ impl Op {
             "rows" => Op::Rows,
             "cols" => Op::Cols,
             "at" => Op::At,
+            "mod" => Op::Mod,
+            "vectorize" => Op::Vectorize,
             _ => return None,
         })
     }
@@ -148,6 +158,9 @@ impl Op {
             Op::Celsius => "celsius",
             Op::Fahrenheit => "fahrenheit",
             Op::Polyroots => "polyroots",
+            Op::Mod => "mod",
+            Op::Vectorize => "vectorize",
+            Op::Range => "range",
 
         }
     }
@@ -155,6 +168,8 @@ impl Op {
     pub fn usage(self) -> String {
         match self {
             Op::Atan2 => "atan2 takes two arguments: atan2(y, x)".into(),
+            Op::Mod => "mod takes two arguments: mod(a, n)".into(),
+            Op::Range => "range takes an end, or a start and an end, and optionally a step".into(),
             Op::Min | Op::Max => format!("{} takes one or more arguments", self.name()),
             Op::At => "at takes a vector and an index, or a matrix, a row and a column, starting at 0".into(),
             _ => format!("{} takes one argument", self.name()),
@@ -165,7 +180,8 @@ impl Op {
         match self {
             Op::Lsolve | Op::LinearFit | Op::BesselJ => 2..=2,
             Op::Pnorm | Op::Qnorm | Op::Interpolate => 3..=3,
-            Op::Cross | Op::Convolve | Op::Row | Op::Col | Op::Atan2 => 2..=2,
+            Op::Cross | Op::Convolve | Op::Row | Op::Col | Op::Atan2 | Op::Mod => 2..=2,
+            Op::Range => 2..=3,
             Op::Min | Op::Max => 1..=usize::MAX,
             Op::At => 2..=3,
             _ => 1..=1,
@@ -444,6 +460,24 @@ fn eval(op: Op, args: &[Expr]) -> Result<Option<Expr>, String> {
         if args.iter().any(|e| !e.syms().is_empty()) { return Ok(None); }
         return crate::numerics::operation(op, args).map(Some);
     }
+    if op == Op::Vectorize {
+        return vectorized(&args[0]);
+    }
+    if op == Op::Range {
+        if args.iter().any(|e| !e.syms().is_empty()) { return Ok(None); }
+        let values = args.iter().map(|e| crate::eval::value(e).map_err(|e| e.message())).collect::<Result<Vec<_>, _>>()?;
+        // a start left out is 0 in the end's unit
+        let mut start = values[0].clone();
+        if start.v.is_zero() && start.d.is_one() { start.d = values[1].d.clone(); }
+        return crate::env::range(start, values[1].clone(), values.get(2).cloned(), false).map(Some);
+    }
+    if op == Op::Mod {
+        if args.iter().any(|e| !e.syms().is_empty() || is_array(e)) { return Ok(None); }
+        let (a, n) = (crate::eval::value(&args[0]).map_err(|e| e.message())?, crate::eval::value(&args[1]).map_err(|e| e.message())?);
+        if a.d != n.d && !a.v.is_zero() { return Err("mod: a and n must have the same unit".into()); }
+        let r = crate::direct::modulo(a.v, n.v).ok_or("mod: the remainder is too large")?;
+        return Ok(Some(Expr::C(Val::new(r, n.d))));
+    }
     if matches!(op, Op::Atan2 | Op::Min | Op::Max | Op::Mean) {
         if args.iter().any(|e| !e.syms().is_empty()) { return Ok(None); }
         let reduction;
@@ -636,8 +670,101 @@ fn eval(op: Op, args: &[Expr]) -> Result<Option<Expr>, String> {
             if picked.a.len() == 1 { picked.a[0].clone() } else { picked.expr() }
         }
         Op::Lsolve | Op::Eigenvals | Op::SingularValues | Op::Condition | Op::Median | Op::Variance | Op::Stdev | Op::Pnorm | Op::Qnorm | Op::Interpolate | Op::LinearFit | Op::Dft | Op::Idft | Op::Gamma | Op::Erf | Op::BesselJ | Op::Celsius | Op::Fahrenheit | Op::Polyroots => unreachable!("handled above"),
-        Op::Cross | Op::Convolve | Op::Atan2 | Op::Min | Op::Max | Op::Mean => unreachable!("handled above"),
+        Op::Cross | Op::Convolve | Op::Atan2 | Op::Min | Op::Max | Op::Mean | Op::Mod | Op::Vectorize | Op::Range => unreachable!("handled above"),
     }))
+}
+
+// ---------- vectorize ----------
+
+/// The element an arrow's body is calculated for: names a worksheet can't write.
+const ROW: &str = "⟨row⟩";
+const COL: &str = "⟨column⟩";
+
+/// `arrow(e)`, Mathcad's vectorize: e calculated element by element. Every vector or matrix in e that
+/// arithmetic or a function of numbers works on stands for its element, the same element of each; a scalar
+/// stands for every element. What works on whole arrays keeps them: the array an index selects from (x[k]),
+/// rows, mean and the other operations on arrays. The result has the arrays' size; with none in e, it's e.
+///
+/// Elements whose names all have values are calculated directly (see [`crate::direct`]): exact while the
+/// arithmetic is rational, as floats otherwise. None while a name in e may still turn out to be an array; an
+/// error where the arrays' sizes differ.
+pub fn vectorize(body: &Expr) -> Expr {
+    match vectorized(body) {
+        Ok(Some(e)) => e,
+        _ => Expr::Op(Op::Vectorize, vec![body.clone()]),
+    }
+}
+
+fn vectorized(body: &Expr) -> Result<Option<Expr>, String> {
+    if !body.syms().is_empty() || body.contains(&|e| matches!(e, Expr::Call(..))) {
+        return Ok(None);
+    }
+    let mut shape = None;
+    let e = elementwise(body, &mut shape)?;
+    let Some((rows, cols)) = shape else { return Ok(Some(simp(body))) };
+    let program = crate::direct::compile(&e, &[ROW.into(), COL.into()], None, &crate::units::Units::default(), None);
+    let element = |i: usize, j: usize| -> Result<Expr, String> {
+        if let Some(v) = program.as_ref().and_then(|p| p.run(&[i as i128, j as i128], &|_, _| None)) {
+            return Ok(Expr::C(v.val()));
+        }
+        let at = std::collections::BTreeMap::from([(ROW.to_string(), int(i as i128)), (COL.to_string(), int(j as i128))]);
+        let x = simp(&pick(&e.subst_all(&at)));
+        match problem(&x) {
+            Some(m) => Err(m),
+            None if is_array(&x) => Err(format!("arrow(…): an element is a single value, not {}", Array::of(&x).unwrap().describe())),
+            None => Ok(x),
+        }
+    };
+    let a = (0..rows * cols).map(|k| element(k / cols, k % cols)).collect::<Result<Vec<_>, _>>()?;
+    Ok(Some(Array { rows, cols, a }.expr()))
+}
+
+/// `e` with each array in it that is worked on element by element replaced by its element at (⟨row⟩,
+/// ⟨column⟩); `shape` gets their size.
+fn elementwise(e: &Expr, shape: &mut Option<(usize, usize)>) -> Result<Expr, String> {
+    fn leaf(a: &Expr, shape: &mut Option<(usize, usize)>) -> Result<Expr, String> {
+        let arr = Array::of(a).expect("an array");
+        if let Some((rows, cols)) = *shape {
+            if (rows, cols) != (arr.rows, arr.cols) {
+                let first = Array { rows, cols, a: vec![] };
+                return Err(format!("arrow(…): its vectors and matrices need the same size, not {} and {}", first.describe(), arr.describe()));
+            }
+        }
+        *shape = Some((arr.rows, arr.cols));
+        let mut args = vec![a.clone(), Expr::Sym(ROW.into())];
+        if !arr.vector() { args.push(Expr::Sym(COL.into())); }
+        Ok(Expr::Op(Op::At, args))
+    }
+    if is_array(e) {
+        return leaf(e, shape);
+    }
+    let placeholder = |x: &Expr| x.has(ROW) || x.has(COL);
+    if let Expr::Op(op, args) = e {
+        // the array an index selects from and the arrays operations on whole arrays take stay whole
+        let whole = |k: usize| match op {
+            Op::At | Op::Row | Op::Col => k == 0,
+            Op::Atan2 | Op::Mod | Op::Range => false,
+            _ => true,
+        };
+        let args = args.iter().enumerate()
+            .map(|(k, a)| if whole(k) { Ok(a.clone()) } else { elementwise(a, shape) })
+            .collect::<Result<Vec<_>, _>>()?;
+        if args.iter().any(placeholder) {
+            return Ok(Expr::Op(*op, args));
+        }
+        // an operation on whole arrays: an array it gives is taken element by element too
+        let s = simp(&Expr::Op(*op, args));
+        return if is_array(&s) { leaf(&s, shape) } else { Ok(s) };
+    }
+    let mut err = None;
+    let r = e.map(&mut |c| match elementwise(c, shape) {
+        Ok(x) => x,
+        Err(m) => {
+            err.get_or_insert(m);
+            c.clone()
+        }
+    });
+    err.map_or(Ok(r), Err)
 }
 
 /// Elements selected by constant indices taken out without simplifying the whole vector or matrix first:
@@ -661,6 +788,10 @@ pub fn pick(e: &Expr) -> Expr {
 
 /// Why an expression with arrays in it has no value: the first operation that can't be done.
 pub fn problem(e: &Expr) -> Option<String> {
+    // under the arrow, arithmetic on arrays is elementwise: its body isn't calculated as written
+    if let Expr::Op(Op::Vectorize, args) = e {
+        return vectorized(&args[0]).err();
+    }
     if let Some(m) = e.children().into_iter().find_map(problem) {
         return Some(m);
     }
