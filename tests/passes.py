@@ -58,7 +58,7 @@ failed = 0
 with tempfile.TemporaryDirectory() as tmp:
     for name, (body, again) in DOCUMENTS.items():
         src = os.path.join(ROOT, "tests", ".passes.typ")
-        open(src, "w").write('#import "/lib.typ": *\n#import operations: floor\n#set page(height: auto)\n' + body)
+        open(src, "w").write('#import "/lib.typ": *\n#set page(height: auto)\n' + body)
         trace = os.path.join(tmp, "trace.json")
         r = subprocess.run([TYPST, "compile", "--root", ROOT, "--timings", trace, src, os.path.join(tmp, "out.pdf")], capture_output=True, text=True)
         os.remove(src)
