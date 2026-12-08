@@ -684,9 +684,12 @@
   if out.result != none and type(out.result) != str { return bad("calculation field 'result' must be none or a string, got " + repr(type(out.result))) }
   r
 }
+// One line against the definitions before it. A function of its own, called with nothing else: Typst caches a
+// function's results by its arguments, so a later layout pass calculates the line again only when the definitions
+// before it or the line itself changed – not because the state around them did (what the line before showed).
+#let _line(env, req) = _line-response(_call(_p.line, env, req), env, req.src)
 #let _run(s, req) = {
-  let previous = _env(s)
-  let r = _line-response(_call(_p.line, previous, req), previous, req.src)
+  let r = _line(_env(s), req)
   s + (env: r.env, last: r.out + (operation: "line", source: req.src))
 }
 // A layout/state mismatch must not turn a graph or clear result into an equation's output.
