@@ -156,9 +156,14 @@ impl<'a> Sheet<'a> {
     }
 
     fn lower(&self, a: &Ast, keep: &[String], bind: bool) -> Result<Expr, String> {
+        self.lower_with(a, keep, bind, true)
+    }
+    /// `expand_sums`: false keeps sums as sums (see [`Env::bind_keeping_sums`]).
+    fn lower_with(&self, a: &Ast, keep: &[String], bind: bool, expand_sums: bool) -> Result<Expr, String> {
         let mut lo = Lower::new(self.env, &self.units);
         lo.params = keep.iter().cloned().collect();
         lo.bind = bind;
+        lo.expand_sums = expand_sums;
         lo.expr(a)
     }
 
@@ -258,9 +263,10 @@ impl<'a> Sheet<'a> {
         let matrix = indices.len() == 2;
         // the body compiled once, the range variables its slots, where everything else in it has a value
         let index_names: Vec<String> = [&is.0, &js.0].into_iter().map(|v| v.clone().unwrap_or_default()).collect();
-        // the values of other names put in (their functions' checks see them), the indices and the array itself kept
+        // the values of other names put in (their functions' checks see them), the indices and the array itself kept;
+        // sums stay sums, calculated term by term for each element, not expanded first with the indices unknown
         let keep: Vec<String> = vars.iter().cloned().chain([n.to_string()]).collect();
-        let program = self.lower(rhs, &keep, true).ok()
+        let program = self.lower_with(rhs, &keep, true, false).ok()
             .and_then(|body| crate::direct::compile(&body, &index_names, Some(&*self.env), &self.units, Some(n)));
         for &i in &is.1 {
             for &j in &js.1 {

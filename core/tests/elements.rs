@@ -175,6 +175,43 @@ fn an_aperiodic_correlation_with_extremes_in_its_bounds_is_fast() {
 }
 
 #[test]
+fn a_function_in_a_sum_of_an_element_definition_is_fast() {
+    // find_pairs: T[l, w] are the periodic correlations of every pair of 6 columns of ±1 chips (31 lags + 1), and
+    // P[p, q] := (p ≠ q)(Σ g(T[l, 6 p + q])^2 = 0) with a polynomial g. The sum (32 terms, short enough to be
+    // expanded symbolically elsewhere) is calculated term by term for each element, not expanded first with p and
+    // q unknown
+    let (n, k) = (31usize, 6usize);
+    let cols: Vec<Vec<f64>> = (0..k).map(|j| chips(n, 10 + j as u64).1).collect();
+    let mut env = Env::default();
+    let m = (0..n).map(|i| (0..k).map(|j| format!("{}", cols[j][i])).collect::<Vec<_>>().join(", ")).collect::<Vec<_>>().join("; ");
+    ok(&mut env, &format!("C := mat({m})"));
+    ok(&mut env, &format!("N := {n}"));
+    ok(&mut env, "l := 0..N");
+    ok(&mut env, "w := 0..35");
+    ok(&mut env, "T[l, w] := sum_(n=0)^(N - 1) C[mod(n - l, N), floor(w/6)] C[n, mod(w, 6)]");
+    ok(&mut env, "t := 8");
+    ok(&mut env, "g(v) := (v + 1)(v + t + 1)(v - t + 1)");
+    ok(&mut env, "p := 0..5");
+    ok(&mut env, "q := 0..5");
+    let start = Instant::now();
+    ok(&mut env, "P[p, q] := (p != q) (sum_(l=0)^N g(T[l, 6 p + q])^2 = 0)");
+    ok(&mut env, "S[p, q] := sum_(l=0)^N g(T[l, 6 p + q])^2");
+    let took = start.elapsed();
+    // about 10 ms in a debug build; expanding the sums first took about 1 s
+    assert!(took < Duration::from_millis(300), "{took:?}");
+    let g = |v: f64| (v + 1.0) * (v + 9.0) * (v - 7.0);
+    let sums: Vec<f64> = (0..k).flat_map(|p| (0..k).map(move |q| (p, q))).map(|(p, q)| {
+        let r = correlation(&cols[p], &cols[q]);
+        r.iter().map(|x| g(*x).powi(2)).sum()
+    }).collect();
+    assert!(close(&nums(&env, "S"), &sums));
+    let pairs: Vec<f64> = sums.iter().enumerate().map(|(i, s)| if i / k != i % k && *s == 0.0 { 1.0 } else { 0.0 }).collect();
+    assert!(close(&nums(&env, "P"), &pairs));
+    // whole numbers stay exact
+    assert!(elements(&env.vars["S"].expr).iter().all(|e| matches!(e, Expr::C(v) if v.v.is_exact())));
+}
+
+#[test]
 fn vectorize_calculates_element_by_element() {
     let mut env = Env::default();
     ok(&mut env, "R := vec(1, 2, 3)");
