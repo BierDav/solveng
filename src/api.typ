@@ -1,8 +1,9 @@
 // Math settings, the implicit document scope, and explicit variable scopes.
 #import "core.typ": *
 
-// what the engine defined so far, for defined(), editors and the tests
-#let _rows(s, cf) = if _env(s).len() == 0 { () } else { _call(_p.defined, _env(s), (cfg: _req-cfg(cf))) }
+// what the engine defined so far, for defined(), editors and the tests; markup: false leaves out the values as
+// markup (`values`), which editors don't read and which costs most for arrays
+#let _rows(s, cf, markup: true) = if _env(s).len() == 0 { () } else { _call(_p.defined, _env(s), (cfg: _req-cfg(cf), markup: markup)) }
 
 // what went wrong, for editors to show at the source: the element it's in (none for equations passed to math,
 // which have no place of their own) and the statement solveng read there
@@ -52,7 +53,7 @@
 // per problem (kind: "error") its message, element and statement, see _err-notes.
 #let _block-note = context {
   let cf = _cf.get()
-  let defined = _rows(_st.get(), cf).map(r => (name: r.name, kind: r.kind, value: r.plain))
+  let defined = _rows(_st.get(), cf, markup: false).map(r => (name: r.name, kind: r.kind, value: r.plain))
   [#metadata((kind: "block", defined: defined))<solveng>]
 }
 // whether the closest math settings enable processing: one evaluate entry per settings block, innermost first

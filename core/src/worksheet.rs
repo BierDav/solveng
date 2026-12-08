@@ -35,7 +35,7 @@ impl Worksheet {
         api::show_value(&self.environment, &api::LineReq { src: source.into(), cfg: self.options.clone(), listed: false }).map_err(Into::into)
     }
     pub fn definitions(&self) -> Result<Vec<Definition>, Diagnostic> {
-        api::defined(&self.environment, &api::DefinedReq { cfg: self.options.clone() }).map_err(Into::into)
+        api::defined(&self.environment, &api::DefinedReq { cfg: self.options.clone(), markup: true }).map_err(Into::into)
     }
     pub fn compile(&self, request: &CompileRequest) -> Result<CompiledExpression, Diagnostic> {
         api::compile(&self.environment, request).map_err(Into::into)

@@ -69,6 +69,10 @@ pub fn show_value(env: &Env, req: &LineReq) -> Result<String, String> {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DefinedReq {
     pub cfg: Cfg,
+    /// The values as markup too, as `defined` shows them; false leaves `values` empty: what editors read (the plain
+    /// value) without rendering every array, which costs far more than the rest.
+    #[serde(default = "yes")]
+    pub markup: bool,
 }
 
 /// One definition, for defined() and editors.
@@ -113,7 +117,7 @@ pub fn defined(env: &Env, req: &DefinedReq) -> Result<Vec<Row>, String> {
                 kind: Kind::Function,
                 listed: e.listed,
                 lhs: format!("{}({})", format::name(&e.name), ps.join(", ")),
-                values: vec![r.expr(&f.body).0],
+                values: if req.markup { vec![r.expr(&f.body).0] } else { vec![] },
                 rel: "=".into(),
                 // what it returns, when every parameter has a unit: (x: Ω): A = x/R
                 plain: match f.ret.clone() {
@@ -132,14 +136,15 @@ pub fn defined(env: &Env, req: &DefinedReq) -> Result<Vec<Row>, String> {
         let complex = complex_value(&bound).ok().filter(|z| !z.is_real());
         let (values, plain) = match (complex, value(&bound)) {
             (Some(z), _) => {
-                (vec![format::complex(&z, v.unit.as_ref(), None, &units, cfg)?.0], format::complex_plain(&z, v.unit.as_ref(), &units, cfg))
+                let values = if req.markup { vec![format::complex(&z, v.unit.as_ref(), None, &units, cfg)?.0] } else { vec![] };
+                (values, format::complex_plain(&z, v.unit.as_ref(), &units, cfg))
             }
             (None, Ok(val)) => {
                 si = Some(val.v.f());
                 let s = pick(&val, v.unit.as_ref(), None, &units, cfg)?;
                 shown_unit = Some(units.text(&s.u));
-                let mut vs = vec![shown(&s, &units, cfg).0];
-                if cfg.show_si && !val.d.is_one() {
+                let mut vs = if req.markup { vec![shown(&s, &units, cfg).0] } else { vec![] };
+                if req.markup && cfg.show_si && !val.d.is_one() {
                     let si = units.auto(&val.d);
                     if si != s.u {
                         let s2 = pick(&val, Some(&si), None, &units, cfg)?;
@@ -156,7 +161,7 @@ pub fn defined(env: &Env, req: &DefinedReq) -> Result<Vec<Row>, String> {
                     value(e).map(|v| format::plain(&v, want, units, cfg)).unwrap_or_default()
                 }
                 let plain = if matches!(bound, Expr::Vector(_)) { vector_plain(&bound, v.unit.as_ref(), &units, cfg) } else { String::new() };
-                (vec![r.expr(&simp(&bound)).0], plain)
+                (if req.markup { vec![r.expr(&simp(&bound)).0] } else { vec![] }, plain)
             },
         };
         rows.push(Row {
@@ -453,7 +458,7 @@ mod tests {
         let mut env = Env::default();
         run(&mut env, "R := 7.2 kΩ");
         run(&mut env, "f(x) := x^2");
-        let rs = defined(&env, &DefinedReq { cfg: Cfg::default() }).unwrap();
+        let rs = defined(&env, &DefinedReq { cfg: Cfg::default(), markup: true }).unwrap();
         assert_eq!(rs.len(), 2);
         assert_eq!(rs[0].plain, "7.2 kΩ");
         assert_eq!(rs[1].plain, "(x) = x^2");
@@ -469,7 +474,7 @@ mod tests {
         run(&mut env, "q(x: m, y: m) := x/y");
         run(&mut env, "a(x: ⦅any⦆) := 2 x");
         run(&mut env, "n(x) := x");
-        let rs = defined(&env, &DefinedReq { cfg: Cfg::default() }).unwrap();
+        let rs = defined(&env, &DefinedReq { cfg: Cfg::default(), markup: true }).unwrap();
         let plain = |name: &str| rs.iter().find(|r| r.name == name).unwrap().plain.clone();
         assert_eq!(plain("o"), "(x: Ω): Ω = x");
         assert_eq!(plain("i"), "(u: V): A = u / R");
@@ -478,5 +483,27 @@ mod tests {
         // a type that follows what's passed, or none, leaves the result's unit open
         assert_eq!(plain("a"), "(x: any) = 2 x");
         assert_eq!(plain("n"), "(x) = x");
+    }
+
+    #[test]
+    fn rows_without_markup_are_the_same_rows_without_values() {
+        let mut env = Env::default();
+        run(&mut env, "R := 7.2 kΩ");
+        run(&mut env, "f(x) := x^2");
+        run(&mut env, "v := vec(1, 2, 3)");
+        run(&mut env, "M := mat(1, 2; 3, 4)");
+        run(&mut env, "z := sqrt(-4)");
+        run(&mut env, "s := y + 1");
+        let cfg = Cfg { show_si: true, ..Cfg::default() };
+        let full = defined(&env, &DefinedReq { cfg: cfg.clone(), markup: true }).unwrap();
+        let bare = defined(&env, &DefinedReq { cfg, markup: false }).unwrap();
+        assert_eq!(full.len(), bare.len());
+        for (f, b) in full.iter().zip(&bare) {
+            assert!(!f.values.is_empty() && b.values.is_empty(), "{}", f.name);
+            assert_eq!((&f.name, f.kind, f.listed, &f.lhs, &f.rel, &f.plain, f.si, &f.unit), (&b.name, b.kind, b.listed, &b.lhs, &b.rel, &b.plain, b.si, &b.unit));
+        }
+        // an older request without the field still gets the markup
+        let r: DefinedReq = serde_json::from_str(&format!("{{\"cfg\": {}}}", serde_json::to_string(&Cfg::default()).unwrap())).unwrap();
+        assert!(r.markup);
     }
 }

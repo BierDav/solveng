@@ -304,7 +304,7 @@ fn return_units_match_the_calls() {
         assert!(out.errors.is_empty(), "{call}: {:?}", out.errors);
         let v = value(&support::bind(&env, &env.vars["v"].expr)).unwrap();
         assert_eq!(ret, v.d, "{src}; {call}");
-        let rows = defined(&env, &DefinedReq { cfg: support::cfg() }).unwrap();
+        let rows = defined(&env, &DefinedReq { cfg: support::cfg(), markup: true }).unwrap();
         let plain = &rows.iter().find(|row| row.name == "f").unwrap().plain;
         assert!(plain.starts_with(&format!("(x: {u}, y: {w}): ")), "{src}: {plain}");
     }
