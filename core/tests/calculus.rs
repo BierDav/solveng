@@ -140,7 +140,7 @@ fn deferred_calls_use_custom_parameter_units_in_values_and_reports() {
         run(&mut env, &src);
     }
     assert_eq!(value(&env.vars["answer"].expr).unwrap().v.f(), 6.0);
-    let rows = solveng_core::api::defined(&env, &solveng_core::api::DefinedReq { cfg: support::cfg() }).unwrap();
+    let rows = solveng_core::api::defined(&env, &solveng_core::api::DefinedReq { cfg: support::cfg(), markup: true }).unwrap();
     assert_eq!(rows.iter().find(|r| r.name == "a").unwrap().si, Some(6.0));
 }
 
