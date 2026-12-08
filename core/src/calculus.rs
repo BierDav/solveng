@@ -482,12 +482,14 @@ pub fn piecewise_quadrature(f: &impl Fn(f64) -> Option<f64>, lo: f64, hi: f64, p
     bounds.windows(2).try_fold(0.0, |sum, bound| quadrature(f, bound[0], bound[1]).map(|value| sum + value))
 }
 
-/// Expand small finite sums exactly; keep larger and infinite sums scoped.
+/// Expand small finite sums exactly; keep larger and infinite sums scoped, and sums whose terms would each copy a
+/// big vector or matrix (they're calculated element by element in place).
 pub fn sum(body: Expr, var: String, lo: Expr, hi: Expr) -> Expr {
     let bounds = lo.as_num().and_then(Num::as_int).zip(hi.as_num().and_then(Num::as_int));
     if let Some((l, h)) = bounds {
         if h < l { return int(0); }
-        if h.checked_sub(l).is_some_and(|n| n < 256) {
+        let copies = |n: i64| body.contains(&crate::linalg::is_array) && (n as usize + 1).saturating_mul(body.size()) > 4096;
+        if h.checked_sub(l).is_some_and(|n| n < 256 && !copies(n)) {
             return simp(&add((l..=h).map(|k| body.subst(&var, &int(k.into()))).collect()));
         }
     }
