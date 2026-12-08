@@ -8,7 +8,8 @@
 //! vector the expression reads for every term. Numbers stay exact while the arithmetic is rational (whole
 //! numbers, fractions) and become floats where it isn't (roots, sin, …), as `=>` shows them.
 //!
-//! What can't be calculated this way – complex values, operations on whole arrays, integrals, names without a
+//! What can't be calculated this way – complex values, operations on whole arrays (max(v) of a vector; max(a, b)
+//! of values is calculated here), integrals, names without a
 //! value, arrays whose elements have different units – makes [`compile`] return None; a run that can't finish
 //! – an index outside an array, a division by zero – returns None. The caller then calculates symbolically,
 //! which reports the problem.
@@ -287,6 +288,8 @@ enum Node {
     Pow(Box<Node>, Box<Node>),
     F(Func, Box<Node>),
     Mod(Box<Node>, Box<Node>),
+    /// max(a, b, …) (true) or min(a, b, …) of values: the first of equal ones.
+    Extreme(bool, Vec<Node>),
     Cmp(Vec<Node>, Vec<Rel>),
     Cases(Vec<(Node, Node)>),
     At(Arr, Box<Node>, Option<Box<Node>>),
@@ -498,6 +501,18 @@ impl Compiler<'_> {
                 if ad != md { return None; }
                 (Node::Mod(Box::new(a), Box::new(m)), md)
             }
+            // of values of one unit; max(v) of an array, a vector argument and other units: symbolically
+            Expr::Op(op @ (Op::Max | Op::Min), args) => {
+                let mut dim: Option<Dim> = None;
+                let mut nodes = vec![];
+                for a in args {
+                    let (n, d) = self.node(a)?;
+                    if dim.as_ref().is_some_and(|p| *p != d) { return None; }
+                    dim = Some(d);
+                    nodes.push(n);
+                }
+                (Node::Extreme(*op == Op::Max, nodes), dim?)
+            }
             Expr::Cmp(v, rs) => {
                 let mut dim = None;
                 let mut nodes = vec![];
@@ -574,6 +589,15 @@ fn run(n: &Node, slots: &mut [V], target: &dyn Fn(usize, usize) -> Option<V>) ->
         Node::Pow(b, x) => power(run(b, slots, target)?, run(x, slots, target)?)?,
         Node::F(f, a) => function(*f, run(a, slots, target)?)?,
         Node::Mod(a, m) => v_modulo(run(a, slots, target)?, run(m, slots, target)?)?,
+        Node::Extreme(max, v) => {
+            let mut best = run(&v[0], slots, target)?;
+            for x in &v[1..] {
+                let b = run(x, slots, target)?;
+                let order = b.cmp(best);
+                if (*max && order.is_gt()) || (!*max && order.is_lt()) { best = b; }
+            }
+            best
+        }
         Node::Cmp(v, rs) => {
             let mut a = run(&v[0], slots, target)?;
             let mut holds = true;
