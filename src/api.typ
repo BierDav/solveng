@@ -25,6 +25,10 @@
   }
   let cf = _cf.get() + (block: it.block)
   let src = _src(it.body)
+  // a definition or a keyword is meant for solveng: what can't be read is a problem, not prose
+  if _E(src) and (_plain(it.body).contains("≔") or src.err.starts-with("cases:")) {
+    return _with-body(it, it.body) + _errc(src.err, cf, wide: it.block) + _err-notes(loc, (src.err,), "")
+  }
   if _E(src) or src.trim() == "" { return it }
   _calc(src, cf, out => {
     let errs = out.errors.map(e => _errc(e, cf, wide: it.block)).join() + _err-notes(loc, out.errors, src)

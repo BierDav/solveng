@@ -25,6 +25,7 @@ Everything solveng does, for looking things up. For an introduction see the [REA
 - [`defined`](#defined)
 - [`graph`](#graph)
 - [`value`](#value)
+- [`literal`](#literal)
 - [`clear`](#clear)
 - [`atan2`](#atan2)
 - [`min`](#min)
@@ -44,6 +45,8 @@ Everything solveng does, for looking things up. For an introduction see the [REA
 - [`number`](#number)
 - [`floor`](#floor)
 - [`ceil`](#ceil)
+- [`round`](#round)
+- [`mod`](#mod)
 - [`factorial`](#factorial)
 - [`diff`](#diff)
 - [`integrate`](#integrate)
@@ -118,6 +121,7 @@ Everything solveng does, for looking things up. For an introduction see the [REA
 | [`defined`](#defined) | Lists the definitions made so far, in order. |
 | [`graph`](#graph) | Plots an equation: ranges, nice ticks, axis labels and units are picked automatically. |
 | [`value`](#value) | The result of an expression alone, where the text needs it: what `$U =>$` shows after its `=`. |
+| [`literal`](#literal) | A Typst value as math, the other way round: numbers, arrays and arrays of arrays calculated in Typst code (a shift register, a table, `calc`) handed to a worksheet. |
 | [`clear`](#clear) | Forgets definitions: the names given, or with `all: true` every one made so far. |
 
 ## Operations
@@ -142,6 +146,8 @@ Everything solveng does, for looking things up. For an introduction see the [REA
 | [`number`](#number) | A value as a plain number in a unit: `number(U, mV)` is U in millivolts, without a unit. |
 | [`floor`](#floor) | Greatest integer less than or equal to x: `floor(x)`. |
 | [`ceil`](#ceil) | Least integer greater than or equal to x: `ceil(x)`. |
+| [`round`](#round) | The nearest integer, halves away from zero as in MATLAB: `round(x)`. |
+| [`mod`](#mod) | The remainder of a division, with the sign of the divisor as in MATLAB: `mod(a, n)` is a − n⌊a/n⌋. |
 | [`factorial`](#factorial) | Factorial of a nonnegative integer: `factorial(k)`. |
 | [`diff`](#diff) | Symbolically differentiates an expression with respect to a name: `diff(expression, variable)`. |
 | [`integrate`](#integrate) | Integral: `integrate(expression, variable)` is the antiderivative, `integrate(expression, variable, lower, upper)` the definite integral. |
@@ -587,6 +593,35 @@ It shows one expression and defines nothing: definitions go in the worksheet.
 
 Returns content.
 
+## `literal`
+
+A Typst value as math, the other way round: numbers, arrays and arrays of arrays calculated in Typst code
+(a shift register, a table, `calc`) handed to a worksheet.
+
+A number becomes that number, an array a vector, an array of arrays a matrix with each inner array a column
+(vectors side by side); content stays as it is. Floats keep their digits; a power of ten becomes
+`dot 10^(…)`.
+
+```typ
+#let bits = (1, 0, 0, 1, 1)
+#let N = 31
+#let O = 16
+#show: math
+$b := #literal(bits)$, $B := #literal(((1, 0), (0, 1), (1, 1)))$
+$k := 0..4$ $c[k] := 1 - 2 b[k]$
+$sqrt(#literal(N * O)) =>$
+```
+
+A Typst number goes into math as `#N`, which shows it; where a math function takes the result of code as
+its argument, Typst passes the number itself and stops: `$sqrt(#(N * O))$` is Typst's error "expected
+content, found integer". `literal` (or writing the product in math, `$sqrt(#N dot #O)$`) gives it content.
+
+| parameter | type | default | |
+|---|---|---|---|
+| `value` | int, float, array, content |  | A number, an array of numbers (a vector), or an array of equally long |
+
+Returns content.
+
 ## `clear`
 
 Forgets definitions: the names given, or with `all: true` every one made so far.
@@ -850,6 +885,35 @@ Its derivative stays symbolic.
 
 Returns integer.
 
+## `round`
+
+The nearest integer, halves away from zero as in MATLAB: `round(x)`.
+
+`$round(2.5) =>$` is 3 and `$round(-2.5) =>$` is −3. The argument and result are unitless. Typst's own
+`round(x)` in math, written ⌊x⌉, is the same operation and needs no import. Its derivative stays symbolic.
+
+| parameter | type | default | |
+|---|---|---|---|
+| `x` | number |  | Unitless real value. |
+
+Returns integer.
+
+## `mod`
+
+The remainder of a division, with the sign of the divisor as in MATLAB: `mod(a, n)` is a − n⌊a/n⌋.
+
+For a positive n the result is from 0 up to n, also for a negative a: `$mod(-3, 5) =>$` is 2, which makes
+it the index of a cyclic shift, `$x[mod(k - l, N)]$`. `mod(a, 0)` is a. Both arguments have the same unit
+(`mod(7 #m, 3 #m)` is 1 m). Typst's own `mod` in math is the same operation and needs no import; to define a
+function of that name, write it as a name, `"mod"(…) := …`.
+
+| parameter | type | default | |
+|---|---|---|---|
+| `a` | number |  | The dividend. |
+| `n` | number |  | The divisor. |
+
+Returns number.
+
 ## `factorial`
 
 Factorial of a nonnegative integer: `factorial(k)`.
@@ -1043,7 +1107,9 @@ Returns vector or expression.
 Values from start to end, as Typst's range: `range(end)`, `range(start, end, step: 1)`, the end left out.
 
 `$range(0, 1, step: 1/4)$` is `vec(0, 1/4, 1/2, 3/4)`. Values may have a unit, then the step needs it too:
-`$range(0 #s, 1 #s, step: 250 ms)$`. The bounds and the step need values when the range is defined. A
+`$range(0 #s, 1 #s, step: 250 ms)$`. The bounds and the step need values when the range is calculated: in a
+function they may depend on its parameters, `$K(a) := arrow(f(a, range(0, rows(a))))$` gives a vector of
+the length of its argument (see [Vectorize](#vectorize)). A
 range variable, as Mathcad writes it, includes the end: `$i := 0 .. N$` (or `0...N`) counts from 0 to N in
 steps of 1. Used as an index, `$x[i] := tri(t[i])$` defines an element for each value. In Typst code
 (`#for i in range(5)`), `range` stays Typst's own.
@@ -1528,11 +1594,13 @@ $Q := U_2 dot 2 #s -> substitute(U_2)$        // U_2's formula put in: Q ≔ U_2
 - **Decimal point:** numbers are written with a point, `$7.2 #V$`, also in German documents; results use the document language's decimal-separator (option `decimal-separator`), so they show 7,2 there. A comma always separates: `at(A, 0,1)` and `mat(2,4,6)` are lists of numbers.
 - **No e-notation:** numbers are written out (`$11200$`, or `$1.12 dot 10^4$`). `1.12e4` is the coefficient 1.12 times the variable `e4` (undefined unless defined; quote it, `$"e4"$`, for a name of several letters). Scientific notation is only how results are written (option `notation-thresholds`, keyword `sci`).
 - **Names:** the acute accent `´` and the backtick (`` ` ``) are literal name characters (`$x´ := 3$`), with no escaping needed. Digits continue a name: `t2` differs from `t_2` and keeps its digits on the baseline. Complete Latin letter runs normalize to Greek: `Delta2tau` → Δ2τ, while `Deltatau` stays unchanged. `""` joins name fragments: `Delta""tau` → Δτ and `t""2` → t2. Quotes only carry a name through Typst: `$"Delta2tau"$` names Δ2τ, and `$"Delta\"\"tau"$` names Δτ. Quoted text is always a name, also when it spells a unit or an operation: `$"mA" := 3$` is a variable. Explicit subscripts may be grouped: `$R_(a b)$` names R_ab. Operators and whitespace end a name; a leading number remains a coefficient (`2t2` is 2 times t2).
-- **Sums:** `sum_(k=0)^10 k^2` or `sum(k^2, k, 0, 10)` sums over inclusive integer bounds. The index is local and case-sensitive. Parenthesize a summand containing addition. Small finite sums simplify exactly; infinite sums stay symbolic after `->` and are evaluated numerically for `=` and graphs. For example, `$s_2(t) := sum_(k=0)^infinity sigma(t-k+3/4)$` defines a function usable as `#graph($s_2(t)$)` once `sigma` is defined. Piecewise linear signal sums are counted directly between their corners. Other numerical sums use at most 100000 terms, a shrinking-tail check and guarded epsilon extrapolation; unresolved or nonconvergent series report an error. Bounds and the index are unitless, while summands may carry units.
+- **Names of several letters** are quoted at every use, `$"KKF"(a, b)$`, `$"KKF"_"per"(x, y, l)$`: a limit of Typst, whose math reads an unquoted word as one of its own variables. A name you use often gets a binding once, the way Typst itself defines `mod`: `#let KKF = std.math.op("KKF")` (or `std.math.op($"KKF"_"per"$)` with a subscript), then `$KKF(a, b) := …$` and `$KKF(x, y)$` without quotes. Such a binding names the worksheet's function where no operation has that name.
+- **Sums:** `sum_(k=0)^10 k^2` or `sum(k^2, k, 0, 10)` sums over inclusive integer bounds. The index is local and case-sensitive. Parenthesize a summand containing addition. Finite sums of fewer than 256 terms simplify exactly; longer finite sums of known terms are added term by term, exactly while the terms are rational and as floats otherwise. Infinite sums stay symbolic after `->` and are evaluated numerically for `=` and graphs. For example, `$s_2(t) := sum_(k=0)^infinity sigma(t-k+3/4)$` defines a function usable as `#graph($s_2(t)$)` once `sigma` is defined. Piecewise linear signal sums are counted directly between their corners. Other numerical sums use at most 100000 terms, a shrinking-tail check and guarded epsilon extrapolation; unresolved or nonconvergent series report an error. Bounds and the index are unitless, while summands may carry units.
 - **Signals:** `rect(x)` is 1 for |x| < ½, ½ at ±½, otherwise 0; `tri(x)` is max(1 − |x|, 0); `sgn(x)` is −1, 0 or 1. Arguments are unitless. Import the names from `operations` (`#import operations: rect, tri, sgn`); a worksheet function such as `$Lambda(t) := tri(t)$` or `#let triangle = std.math.op("tri")` gives another name. Linear combinations simplify and can be solved; definite integrals of them (also times exponentials, sin or cos) are exact piecewise, over ±∞ too where they vanish outside a bounded interval. Distributional derivatives stay symbolic.
-- **Ranges and elements:** `$i := 0..N$` (also `0 .. N`, `0...N`) is a range variable: the values from 0 to N in steps of 1, both included, counting down when N < 0; with units, use `range(start, end, step: …)`. `x[i]` and `A[i, j]` are elements, counted from 0, written right after the name without a space; a vector of indices selects several (`x[i]` with i a range is a vector). `:` selects a whole row or column: `A[i, :]` is row i (a matrix of one row), `A[:, j]` column j (a vector), both plottable as data: `#graph($A[1, :]$)`. `$x[i] := …$` defines an element for each value of the range variable i, the body calculated with i standing for that value: `$t[i] := i Delta""t$`, `$x[i] := tri(t[i])$`. Elements not defined yet are 0; defining one past the end extends the vector, as in Mathcad. `A[i, j] := …` defines a matrix.
+- **Ranges and elements:** `$i := 0..N$` (also `0 .. N`, `0...N`) is a range variable: the values from 0 to N in steps of 1, both included, counting down when N < 0; with units, use `range(start, end, step: …)`. `x[i]` and `A[i, j]` are elements, counted from 0, written right after the name without a space; a vector of indices selects several (`x[i]` with i a range is a vector). `:` selects a whole row or column: `A[i, :]` is row i (a matrix of one row), `A[:, j]` column j (a vector), both plottable as data: `#graph($A[1, :]$)`. `$x[i] := …$` defines an element for each value of the range variable i, in order, as Mathcad does: the body is calculated with i standing for that value and the elements defined so far in place, so `$t[i] := i Delta""t$`, `$x[i] := tri(t[i])$`, a recurrence `$a[n] := a[n-1] + a[n-2]$` (after `$a[0] := 1$`, `$a[1] := 1$`, with `$n := 2..9$`) and powers or products up to the index, `$r[n] := at(C^n s, 0)$`, all work. Elements whose names have values are numbers – exact while the arithmetic is rational, as floats otherwise (√2 is 1.414…) – and are calculated directly, without simplifying a formula per element: a 497-lag correlation of 496 samples, `$R[l] := sum_(m=0)^(N-1) a[mod(m - l, N)] b[m]$`, takes well under a second. Elements with a name that has no value yet stay formulas. Elements not defined yet are 0; defining one past the end extends the vector. `A[i, j] := …` defines a matrix, row by row.
 - **Convolution:** `convolve(x, h)` of sequences and `convolve(f(τ), g(τ), τ, t)` of functions, see `convolve`. Sequences of values are convolved numerically (whole numbers exactly), so long sampled signals stay fast; functions exactly where they're piecewise polynomial.
-- **Operators:** `+ - * / ^ · ×`, implicit multiplication (`2 pi f C`), Typst's math operators `sqrt exp ln log sin cos tan arcsin arccos arctan sinh cosh tanh abs arg` (no import needed), the other operations from `operations` (see [Built-in operations](#built-in-operations)), your own functions.
+- **Vectorize:** `arrow(e)`, the arrow over an expression, calculates e element by element, as Mathcad's vectorize operator: `$arrow(R^2)$` squares each element of R, `$arrow(a b)$` multiplies two vectors elementwise (without the arrow it's their dot product), `$arrow(sin(t))$` takes each sine, and a scalar goes with every element. What works on whole arrays keeps them: the vector an index selects from (`x[k]`), `rows`, `mean`. With `range(…)`, a function returns a vector of computed length: `$K(a, b) := arrow("KKF"(a, b, range(0, rows(a) + 1)))$` has a value per lag. Typst's `arrow` needs no import.
+- **Operators:** `+ - * / ^ · ×`, implicit multiplication (`2 pi f C`), Typst's math operators `sqrt exp ln log sin cos tan arcsin arccos arctan sinh cosh tanh abs arg mod` and `round(x)`, `floor(x)`, `ceil(x)` (no import needed), the other operations from `operations` (see [Built-in operations](#built-in-operations)), your own functions. `mod(a, n)` and `round(x)` work as in MATLAB: `mod(-3, 5)` is 2, `round(-2.5)` is −3.
 - **Constants** come from solveng's `constants` module: `#import constants: pi, e, i, c` (π, Euler's e, the imaginary unit, the speed of light), then `$2 pi$`, `$#e^x$`, `$3 + 4 #i$`. Without the import `pi` is only the symbol π, a name without a value. `constant(identity, expression)` makes your own; the option `constants` says how they are shown.
 
 ## Complex numbers
@@ -1635,8 +1703,9 @@ single-boundary inequalities keep the existing scalar boundary behavior.
 - **Complex numbers:** numerical polynomial roots use bounded iteration and can lose root-location accuracy near repeated or clustered roots; real-root isolation uses derivative roots to recover repeated real locations. Graphs, `compile`, numeric solving and inequalities need real values, and complex numbers have no order (`<` on them is an error).
 - **°C** (`degC`) is a temperature difference. Use `celsius(reading)` or `fahrenheit(reading)` for explicit absolute-temperature conversion to kelvin; temperatures in formulas like `p V = n R T` use these Kelvin values.
 - **Unit expressions** take whole-number powers (`#m^2`, `#s^(-1)`); fractional ones (`#m^(1/2)`) aren't units.
-- **Functions** can't call themselves.
-- **Ranges** have at most 100000 values, and their bounds and steps need values when they're defined. In math an index follows its name directly, so `a[b + c]` is an element of a – write `a dot [b + c]` or `a (b + c)` for a product.
+- **Functions** can't call themselves; a recurrence is an element definition, `$a[n] := a[n-1] + a[n-2]$`, calculated one element after the other.
+- **Direct calculation** of elements, vectorized expressions and long sums uses fractions of 64-bit numbers; past them it continues with floats. Complex values, integrals and operations on whole arrays in such a body are calculated symbolically per element instead, which is slower.
+- **Ranges** have at most 100000 values, and their bounds and steps need values when they're defined (`range(…)` in a function waits for its parameters). In math an index follows its name directly, so `a[b + c]` is an element of a – write `a dot [b + c]` or `a (b + c)` for a product.
 - **Convolution** of functions is exact for piecewise polynomials with numeric breakpoints (rect, tri, sgn, abs, cases with affine conditions, polynomials); exponentials, trigonometric functions, symbolic shifts and integrals that diverge stay the integral, evaluated numerically.
 - **Matrices:** names without a value are scalars, so they commute in products until they get a value (define matrices before multiplying them, or pass them to a function). Symbolic elimination treats an entry as zero only when it simplifies to 0, so entries that vanish by an identity like sin² + cos² = 1 count as nonzero. Floats count as zero within 10⁻¹³ of the largest element (times the size). Unknowns of `solve` are scalars: write a vector of unknowns as `vec(x, y)`.
 - **Math in a worksheet:** an equation with `=` and only known names is checked, so a formula meant as plain text that happens to use defined names (`$a^2 + b^2 = c^2$` after defining a, b and c) must hold. Put those outside the worksheet or use `#math(evaluate: false)[…]` around them.
