@@ -76,8 +76,10 @@ $"tiny2" := #literal(1.5e-7)^2 =>$ #expect("tiny2", 2.25e-14)
   $Y[l] := cases(1 "if" l = 1, -1 "otherwise") / sqrt(N)$
   $Z := cases(1 & "if" N = 31, -1 "otherwise")$
   $W := cases(1 "if" N = 31, 0)$
+  $V := cases(1 & "if" N > 0, 0 "if" N <= 0)$
+  $U := cases(1 & N > 0, infinity "otherwise")$
 ]
 #reported("& separates each value from its condition")
 // a name of several letters ends the last value, after an operator: no label
 $"foo" := 5$ $"cs" := cases(1 & N = 0, 1 + "foo") =>$ #expect("cs", 6)
-#context assert.eq(query(<solveng>).map(it => it.value).filter(x => x.kind == "error").len(), 3)
+#context assert.eq(query(<solveng>).map(it => it.value).filter(x => x.kind == "error").len(), 5)

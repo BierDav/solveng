@@ -213,7 +213,7 @@ impl Array {
     }
     /// As an expression: one column is a vector.
     pub fn expr(self) -> Expr {
-        if self.cols == 1 { Expr::Vector(self.a) } else { matrix(self.a.chunks(self.cols).map(<[Expr]>::to_vec).collect()) }
+        if self.cols == 1 { Expr::Vector(self.a) } else if self.cols == 0 { Expr::Matrix(vec![]) } else { matrix(self.a.chunks(self.cols).map(<[Expr]>::to_vec).collect()) }
     }
     fn square(&self) -> bool {
         self.rows == self.cols

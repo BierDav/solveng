@@ -216,8 +216,8 @@
       // a condition or its label ("if", "otherwise") without the & before it
       if at.len() == 0 {
         let words = parts.filter(p => p.func() != _space and p.func() != h)
-        // a label ends the row; quoted text after an operator is a name in the value (1 + "foo")
-        let labelled = words.len() > 1 and _label(words.last()) and not (words.at(-2).func() == $+$.body.func() and words.at(-2).text.match(regex("\\p{L}")) == none)
+        // quoted text after the value is a label; after an operator it's a name in the value (1 + "foo")
+        let labelled = range(1, words.len()).any(j => _label(words.at(j)) and _plain(words.at(j - 1)) not in ("+", "-", "−", "*", "∗", "·", "⋅", "×", "/", "÷"))
         if i != last or labelled {
           return _err("cases: & separates each value from its condition: cases(1 & \"if\" x > 0, 0 & \"otherwise\")" + if i == last { " – the last value may stand alone, without a label" } else { "" })
         }
