@@ -13,8 +13,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "docs", "reference.md")
 # public functions (math comes with the option tables) and the operations of the `operations` module,
 # in the order they are documented
-FUNCTIONS = ["math", "mathscope", "compile", "base-unit", "unit", "constant", "operation", "solve", "substitute", "assume", "simplify", "expand", "factor", "steps", "digits", "sci", "eng", "fraction", "defined", "graph", "value", "clear"]
-OPERATIONS = ["atan2", "min", "max", "mean", "prod", "sinc", "cosc", "tanc", "rect", "tri", "dirac", "sgn", "Re", "Im", "conj", "number", "floor", "ceil", "factorial", "diff", "integrate", "laplace", "invlaplace", "convolve", "range", "at", "rank", "identity", "rows", "cols", "asin", "acos", "atan"]
+FUNCTIONS = ["math", "mathscope", "compile", "base-unit", "unit", "constant", "operation", "solve", "substitute", "assume", "simplify", "expand", "factor", "steps", "digits", "sci", "eng", "fraction", "defined", "graph", "value", "literal", "clear"]
+OPERATIONS = ["atan2", "min", "max", "mean", "prod", "sinc", "cosc", "tanc", "rect", "tri", "dirac", "sgn", "Re", "Im", "conj", "number", "floor", "ceil", "round", "mod", "factorial", "diff", "integrate", "laplace", "invlaplace", "convolve", "range", "at", "rank", "identity", "rows", "cols", "asin", "acos", "atan"]
 OPERATIONS += ['linear-solve', 'eigenvals', 'singularvals', 'cond', 'median', 'variance', 'stdev', 'pnorm', 'qnorm', 'linear-interpolate', 'linear-fit', 'dft', 'idft', 'gamma', 'erf', 'besselj', 'minimize', 'odesolve', 'celsius', 'fahrenheit', 'polyroots']
 DOCUMENTED = FUNCTIONS + OPERATIONS
 CHAPTERS = ["src/builtins.typ", "src/modifiers.typ", "src/engine.typ", "src/display.typ", "tests/util.typ"]
