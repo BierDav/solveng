@@ -258,9 +258,12 @@ impl<'a> Sheet<'a> {
         let matrix = indices.len() == 2;
         // the body compiled once, the range variables its slots, where everything else in it has a value
         let index_names: Vec<String> = [&is.0, &js.0].into_iter().map(|v| v.clone().unwrap_or_default()).collect();
-        // the values of other names put in (their functions' checks see them), the indices and the array itself kept
-        let keep: Vec<String> = vars.iter().cloned().chain([n.to_string()]).collect();
-        let program = self.lower(rhs, &keep, true).ok()
+        // names stay (the direct evaluator reads arrays in place), the functions given them check their values
+        let mut lower = Lower::new(self.env, &self.units);
+        lower.params = vars.iter().cloned().chain([n.to_string()]).collect();
+        lower.bind = false;
+        lower.checked = true;
+        let program = lower.expr(rhs).ok()
             .and_then(|body| crate::direct::compile(&body, &index_names, Some(&*self.env), &self.units, Some(n)));
         for &i in &is.1 {
             for &j in &js.1 {
