@@ -222,13 +222,11 @@ pub struct Lower<'a> {
     pub bind: bool,
     /// Inside arrow(…): an operation on numbers given an array is taken element by element there, not a problem.
     elementwise: bool,
-    /// Names stay (bind false), but the functions they're given to check them with their values.
-    pub checked: bool,
 }
 
 impl<'a> Lower<'a> {
     pub fn new(env: &'a Env, units: &'a Units) -> Lower<'a> {
-        Lower { env, units, params: BTreeSet::new(), inferred: BTreeMap::new(), bind: true, elementwise: false, checked: false }
+        Lower { env, units, params: BTreeSet::new(), inferred: BTreeMap::new(), bind: true, elementwise: false }
     }
 
     pub fn expr(&mut self, a: &Ast) -> Result<Expr, String> {
@@ -715,22 +713,14 @@ impl<'a> Lower<'a> {
         if args.len() != f.params.len() {
             return Err(format!("{n} takes {} arguments, got {}", f.params.len(), args.len()));
         }
-        // what an argument is, for the checks: with the values of its names where they stay
-        let seen = |x: &Expr| match self.checked && !self.bind {
-            true => self.env.bind_with_units(x, &self.params, self.units).unwrap_or_else(|_| x.clone()),
-            false => x.clone(),
-        };
-        let values: Vec<Expr> = args.iter().map(seen).collect();
-        let arrays = values.iter().any(|a| a.contains(&crate::linalg::is_array));
+        let arrays = args.iter().any(|a| a.contains(&crate::linalg::is_array));
         let mut m = BTreeMap::new();
-        let mut checked = BTreeMap::new();
-        for ((p, x), v) in f.params.iter().zip(args).zip(values) {
-            if let Some(ParamType::Unit(u)) = &p.ty { self.typed(v.clone(), u, n, &p.name)?; }
+        for (p, mut x) in f.params.iter().zip(args) {
+            if let Some(ParamType::Unit(u)) = &p.ty { x = self.typed(x, u, n, &p.name)?; }
             m.insert(p.name.clone(), x);
-            checked.insert(p.name.clone(), v);
         }
         for denominator in &f.denominators {
-            let bound = denominator.subst_all(&checked);
+            let bound = denominator.subst_all(&m);
             if crate::eval::complex_value(&bound).is_ok_and(|v| v.z() == crate::complex::Z::real(0.0)) {
                 return Err(format!("{n}: division by zero in the original function"));
             }
