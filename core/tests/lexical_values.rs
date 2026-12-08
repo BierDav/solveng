@@ -26,7 +26,7 @@ fn base_identities_survive_aliases_order_and_worksheet_serialization() {
     assert_eq!(value(&env.vars["u"].expr).unwrap().v.f(), 123.0);
     let out = api::line(&mut env, &LineReq { src: format!("t + {} =>", token(&metre)), cfg: cfg(), listed: true });
     assert!(!out.errors.is_empty());
-    assert!(api::defined(&env, &DefinedReq { cfg: cfg() }).unwrap().iter().all(|r| !r.plain.contains("sv")));
+    assert!(api::defined(&env, &DefinedReq { cfg: cfg(), markup: true }).unwrap().iter().all(|r| !r.plain.contains("sv")));
 }
 #[test]
 fn constants_carry_units_and_stable_identities_without_name_lookup() {
