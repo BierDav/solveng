@@ -713,11 +713,7 @@ impl<'a> Lower<'a> {
         if args.len() != f.params.len() {
             return Err(format!("{n} takes {} arguments, got {}", f.params.len(), args.len()));
         }
-        // an argument not bound yet is an array where its name stands for one
-        let arrays = args.iter().any(|a| {
-            a.contains(&crate::linalg::is_array)
-                || (!self.bind && self.env.bind_with_units(a, &self.params, self.units).is_ok_and(|b| b.contains(&crate::linalg::is_array)))
-        });
+        let arrays = args.iter().any(|a| a.contains(&crate::linalg::is_array));
         let mut m = BTreeMap::new();
         for (p, mut x) in f.params.iter().zip(args) {
             if let Some(ParamType::Unit(u)) = &p.ty { x = self.typed(x, u, n, &p.name)?; }

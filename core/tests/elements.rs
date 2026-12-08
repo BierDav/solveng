@@ -223,6 +223,9 @@ fn mod_is_the_remainder_with_the_sign_of_the_divisor() {
     ok(&mut env, "y[i] := mod(-2^63 + i, -1) + ceil((-2^63 + i) / 2)");
     assert_eq!(nums(&env, "y"), [-(2f64.powi(62)); 2]);
     assert!(err(&mut env, "x := mod([0 s], [3 m]) =>").contains("same unit"));
+    // beyond 128 bits: as floats
+    ok(&mut env, "x := mod(10^25, 10^(-15))");
+    assert!(num(&env, "x") >= 0.0 && num(&env, "x") < 1e-15);
     ok(&mut env, "x := mod([7 m], [3 m])");
     assert_eq!(num(&env, "x"), 1.0);
     assert!(err(&mut env, "x := mod([7 m], 3) =>").contains("same unit"));
@@ -287,6 +290,14 @@ fn elements_are_calculated_as_the_expression_would_be() {
     ok(&mut env, "e := range(0, 0)");
     ok(&mut env, "E[e, 0] := 1");
     support::run(&mut env, "E =>");
+    support::run(&mut env, "F := 2 E =>");
+    // a function's checks see the values of the names given to it
+    ok(&mut env, "u := [1 m]");
+    ok(&mut env, "f(t: s) := t");
+    assert!(err(&mut env, "q[i] := f(u)").contains("in s"));
+    ok(&mut env, "o := 0");
+    ok(&mut env, "h(t) := t/t");
+    assert!(err(&mut env, "q[i] := h(o)").contains("division by zero"));
 }
 
 #[test]
