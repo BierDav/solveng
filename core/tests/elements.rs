@@ -405,6 +405,10 @@ fn direct_elements_agree_with_the_symbolic_calculation() {
         "L[i] / [1 m] + i", "number(L[i]^2 / L[0], [1 m])", "sum_(k=0)^i L[k] / [1 m]",
         "max(i - 3, 0) + min(2, i/3, 5 - i)", "max(v[i], v[7 - i]) - min(v[i], 1/2)", "max(L[i], [5 m]) / [1 m]",
         "sum_(k=max(0, i - 3))^(min(7, i + 2)) v[k]",
+        // sums of products of elements at indices affine in the sum's index, as loops
+        "sum_(k=0)^3 A[mod(k + i, 2), mod(k, 3)] v[mod(7 - k, 8)]", "sum_(k=0)^1 A[:, mod(i, 3)][k] (i + 1)",
+        "sum_(k=0)^2 A[:, k][mod(i, 2)]", "sum_(k=0)^3 v[mod(3 - 2 k + i, 8)] L[k] / [1 m]", "sum_(k=0)^(i - 1) v[i - 1 - k] / 3",
+        "sum_(k=0)^7 v[mod(k - i, 8)] v[k] / 7 + sum_(k=0)^3 2 v[2 k] / 5",
     ] {
         ok(&mut env, &format!("x[i] := {body}"));
         ok(&mut env, &format!("F(i) := {body}"));
