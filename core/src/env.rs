@@ -349,7 +349,9 @@ impl Env {
                 let mut local = keep.clone();
                 local.insert(var.clone());
                 let (body, lo, hi) = (self.bind_(body, &local, path, units, sums)?, self.bind_(lo, keep, path, units, sums)?, self.bind_(hi, keep, path, units, sums)?);
-                if sums { crate::calculus::sum(body, var.clone(), lo, hi) } else { Expr::Sum(Box::new(body), var.clone(), Box::new(lo), Box::new(hi)) }
+                // kept only where its terms calculate exactly as their expansion would: π in a term, or a function
+                // that folds exactly (cos(k π/2)), is left to the symbolic expansion, as before
+                if sums || !exact(&body) { crate::calculus::sum(body, var.clone(), lo, hi) } else { Expr::Sum(Box::new(body), var.clone(), Box::new(lo), Box::new(hi)) }
             }
             Expr::Integral(body, var, lo, hi) => {
                 let mut local = keep.clone();
@@ -372,6 +374,19 @@ impl Env {
                 r
             }
         })
+    }
+}
+
+/// Whether `e` is arithmetic on numbers, names and array elements that the direct calculation gives exactly when
+/// they are exact: no π, e, i, fractional power or function that a symbolic expansion could fold.
+fn exact(e: &Expr) -> bool {
+    match e {
+        Expr::Sym(_) | Expr::C(_) => true,
+        Expr::Pow(b, x) => x.as_num().and_then(Num::as_int).is_some() && exact(b),
+        Expr::F(Func::Abs | Func::Floor | Func::Ceil | Func::Round | Func::Sgn, a) => exact(a),
+        Expr::Add(_) | Expr::Mul(_) | Expr::Cmp(..) | Expr::Cases(_) | Expr::Vector(_) | Expr::Matrix(_) | Expr::Sum(..)
+        | Expr::Op(Op::At | Op::Row | Op::Col | Op::Rows | Op::Cols | Op::Mod | Op::Max | Op::Min, _) => e.children().into_iter().all(exact),
+        _ => false,
     }
 }
 
