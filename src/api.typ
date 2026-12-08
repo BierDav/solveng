@@ -69,16 +69,23 @@
 // A reset belongs to the closest configuration and only the innermost variable scope.
 // Remember element locations so matching outer rules cannot reset the same element again.
 #let _reset-seen = state("solveng-reset-seen", ())
-#let _math-rules(body, clear-at, hidden, evaluate) = {
+// The configuration around an element of a math block whose settings `up` makes. Inside the block it has been
+// updated at least once; when it still reads as outside every block, the states aren't known yet (the first layout
+// pass) and the block's own settings over the defaults are the best guess. The worksheet's state updates are made
+// from the configuration, so a guess that matches the settled one gives the first pass the same updates as the
+// later ones: their calculations are then made once and taken from Typst's cache in the next pass, instead of being
+// made for the guess and again for the settled configuration.
+#let _block-cf(up) = { let cf = _cf.get(); if _blocks(cf) == 0 { up(cf) } else { cf } }
+#let _math-rules(body, clear-at, hidden, evaluate, up) = {
   show std.math.equation: it => context {
     if _own(it) or _reshown(it) or _busy.get() > 0 { return it }
-    let cf = _cf.get()
+    let cf = _block-cf(up)
     // Measurement can discard state updates; explicit local options still apply.
     let on = if evaluate == auto { _evaluates(cf) } else { evaluate }
     _noted(it, "math", on, cf, if on { _math-def(it, cf, hidden: hidden) } else { _with-body(it, it.body) })
   }
   show selector(if clear-at in (auto, none) { <solveng-never> } else { clear-at }): it => context {
-    let cf = _cf.get()
+    let cf = _block-cf(up)
     let loc = it.location()
     if cf.at("#clear-at", default: none) != clear-at or loc in _reset-seen.get() { return it }
     _reset-seen.update(seen => seen + (loc,))
@@ -181,7 +188,7 @@
     next
   }
   _cf.update(up)
-  _math-rules(pos.join(), clear-at, hidden, evaluate)
+  _math-rules(pos.join(), clear-at, hidden, evaluate, up)
   _block-note
   _cf.update(c => c.at("^"))
 }
