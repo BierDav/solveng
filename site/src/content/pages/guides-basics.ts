@@ -1,6 +1,6 @@
 import type { Page } from "../types";
 
-const IMPORT = `#import "@preview/solveng:3.1.0": *`;
+const IMPORT = `#import "@preview/solveng:3.2.0": *`;
 
 export const pages: Page[] = [
   {
