@@ -92,6 +92,14 @@ impl V {
             V::F(x) => x,
         }
     }
+    /// At least its magnitude, and its numerator's and denominator's where exact.
+    fn size(self) -> f64 {
+        match self {
+            V::I(i) => i.unsigned_abs() as f64,
+            V::Q(n, d) => (n.unsigned_abs() as f64).max(d as f64),
+            V::F(x) => x.abs(),
+        }
+    }
     fn is_zero(self) -> bool {
         self.f() == 0.0
     }
@@ -265,6 +273,10 @@ struct Values {
     rows: usize,
     cols: usize,
     a: Vec<V>,
+    /// Whether every value is exact.
+    exact: bool,
+    /// The greatest of their sizes (V::size).
+    size: f64,
 }
 
 impl Values {
@@ -300,9 +312,10 @@ enum Node {
     Sum(usize, Box<Node>, Box<Node>, Box<Node>, Option<Box<Plan>>),
 }
 
-/// A sum's body as a product of factors – each one either independent of the sum's index or an element of an array
-/// at indices affine in it (a·k + b, or mod(a·k + b, m)) – run as a loop over the index: the independent parts once
-/// per run, then per term integer index arithmetic and the reads. Correlations, convolutions, dot products are of
+/// A sum's body as a product of factors – each one independent of the sum's index, an element of an array at
+/// indices affine in it (a·k + b, or mod(a·k + b, m)), or a comparison of such affine values (0 ≤ k − s < n) – run
+/// as a loop over the index: the independent parts once per run, then per term integer arithmetic, the comparisons
+/// and the reads. Correlations, convolutions, dot products, and their aperiodic forms with an indicator, are of
 /// this form. The arithmetic of the values is the same, in the same order, as running the body term by term.
 #[derive(Clone)]
 struct Plan {
@@ -313,6 +326,8 @@ struct Plan {
 enum Factor {
     Fixed(Node),
     Read(Read),
+    /// 1 where the comparison of the values holds, 0 where not.
+    Holds(Vec<Ix>, Vec<Rel>),
 }
 
 /// An element read at indices in the sum's index.
@@ -354,20 +369,21 @@ impl Plan {
         for f in factors {
             out.push(if !reads(f, s) {
                 Factor::Fixed(f.clone())
+            } else if let Node::Cmp(v, rs) = f {
+                Factor::Holds(v.iter().map(|x| Ix::of(x, s)).collect::<Option<_>>()?, rs.clone())
             } else {
                 let Node::At(arr, i, j) = f else { return None };
                 if matches!(arr, Arr::Target) || matches!(arr, Arr::Row(_, k) | Arr::Col(_, k) if reads(k, s)) { return None; }
                 Factor::Read(Read { arr: arr.clone(), i: Ix::of(i, s)?, j: match j { Some(j) => Some(Ix::of(j, s)?), None => None } })
             });
         }
-        out.iter().any(|f| matches!(f, Factor::Read(_))).then_some(Plan { factors: out })
+        out.iter().any(|f| !matches!(f, Factor::Fixed(_))).then_some(Plan { factors: out })
     }
 
     /// The sum from `lo` to `hi`; None where the plan can't take this run (an offset that isn't a whole number, an
     /// index past 64 bits), and where the run fails: the caller then runs the body term by term, which decides.
     fn run(&self, s: usize, lo: i64, hi: i64, slots: &mut [V], target: &dyn Fn(usize, usize) -> Option<V>) -> Option<V> {
         // the parts without k, once
-        struct Prepared { slope: i64, offset: i64, modulo: Option<V> }
         let prepare = |ix: &Ix, slots: &mut [V]| -> Option<Prepared> {
             let mut offset: i64 = 0;
             for t in &ix.offset {
@@ -377,7 +393,6 @@ impl Plan {
             let modulo = match &ix.modulo { Some(m) => Some(run(m, slots, target)?), None => None };
             Some(Prepared { slope: ix.slope, offset, modulo })
         };
-        enum Ready<'a> { Fixed(V), Read(&'a Arr, Option<usize>, Prepared, Option<Prepared>) }
         let mut ready = Vec::with_capacity(self.factors.len());
         for f in &self.factors {
             ready.push(match f {
@@ -387,38 +402,156 @@ impl Plan {
                     let j = match &r.j { Some(j) => Some(prepare(j, slots)?), None => None };
                     Ready::Read(&r.arr, key, prepare(&r.i, slots)?, j)
                 }
+                Factor::Holds(v, rs) => Ready::Holds(v.iter().map(|x| prepare(x, slots)).collect::<Option<_>>()?, rs),
             });
-        }
-        let index = |p: &Prepared, k: i64| -> Option<usize> {
-            let x = V::I(p.slope.checked_mul(k)?.checked_add(p.offset)?);
-            match p.modulo { Some(m) => v_modulo(x, m)?.index(), None => x.index() }
-        };
-        let mut acc = V::I(0);
-        for k in lo..=hi {
-            let mut product: Option<V> = None;
-            for f in &ready {
-                let v = match f {
-                    Ready::Fixed(v) => *v,
-                    Ready::Read(arr, key, i, j) => {
-                        let i = index(i, k)?;
-                        let j = match j { Some(j) => Some(index(j, k)?), None => None };
-                        match (arr, j) {
-                            (Arr::Values(a), None) if a.cols == 1 => a.get(i, 0)?,
-                            (Arr::Values(a), Some(j)) => a.get(i, j)?,
-                            (Arr::Col(a, _), None) => a.get(i, (*key)?)?,
-                            (Arr::Row(a, _), None) => a.get((*key)?, i)?,
-                            _ => return None,
-                        }
-                    }
-                };
-                product = Some(match product { None => v, Some(p) => p.mul(v)? });
-            }
-            acc = acc.add(product?)?;
         }
         // the slot as the term by term run leaves it
         if hi >= lo { slots[s] = V::I(hi); }
-        Some(acc)
+        // only the terms where the comparisons hold, where leaving the others out changes nothing. Each one left out
+        // is 0 times its other factors: an exact zero where the arrays read are exact, which adds nothing to any sum
+        // (a float factor without k makes every term a float); else possibly a float zero, which adds nothing to a
+        // float sum (a sum from an exact 0 is never −0.0), so the terms in the window must be floats, or they all run
+        if let Some((a, b)) = window(&ready, lo, hi) {
+            let exact = ready.iter().all(|f| match f {
+                Ready::Read(arr, ..) => match arr { Arr::Values(v) | Arr::Row(v, _) | Arr::Col(v, _) => v.exact, Arr::Target => false },
+                Ready::Fixed(_) | Ready::Holds(..) => true,
+            });
+            let v = if exact { terms::<false>(&ready, a, b) } else { terms::<true>(&ready, a, b) };
+            if v.is_some() { return v; }
+        }
+        terms::<false>(&ready, lo, hi)
     }
+}
+
+/// An index or compared value with the parts without the sum's index calculated.
+struct Prepared { slope: i64, offset: i64, modulo: Option<V> }
+
+impl Prepared {
+    #[inline(always)]
+    fn value(&self, k: i64) -> Option<V> {
+        let x = V::I(self.slope.checked_mul(k)?.checked_add(self.offset)?);
+        match self.modulo { Some(m) => v_modulo(x, m), None => Some(x) }
+    }
+    #[inline(always)]
+    fn index(&self, k: i64) -> Option<usize> {
+        let x = V::I(self.slope.checked_mul(k)?.checked_add(self.offset)?);
+        match self.modulo { Some(m) => v_modulo(x, m)?.index(), None => x.index() }
+    }
+    /// Whether every value from `lo` to `hi` is a valid index below `n`.
+    fn within(&self, lo: i64, hi: i64, n: usize) -> bool {
+        match self.modulo {
+            // the remainder of a whole number is from 0 to below m
+            Some(V::I(m)) if m > 0 => usize::try_from(m).is_ok_and(|m| m <= n) && self.value(lo).is_some() && self.value(hi).is_some(),
+            Some(_) => false,
+            // affine: its least and greatest values are at the ends
+            None => [lo, hi].iter().all(|&k| self.index(k).is_some_and(|i| i < n)),
+        }
+    }
+}
+
+/// A plan's factor ready for a run.
+enum Ready<'a> {
+    Fixed(V),
+    Read(&'a Arr, Option<usize>, Prepared, Option<Prepared>),
+    Holds(Vec<Prepared>, &'a [Rel]),
+}
+
+/// The sum of the terms from `lo` to `hi`; with FLOATS, None at a term that isn't a float.
+#[inline(always)]
+fn terms<const FLOATS: bool>(ready: &[Ready], lo: i64, hi: i64) -> Option<V> {
+    let mut acc = V::I(0);
+    for k in lo..=hi {
+        let mut product: Option<V> = None;
+        for f in ready {
+            let v = match f {
+                Ready::Fixed(v) => *v,
+                Ready::Read(arr, key, i, j) => {
+                    let i = i.index(k)?;
+                    let j = match j { Some(j) => Some(j.index(k)?), None => None };
+                    match (arr, j) {
+                        (Arr::Values(a), None) if a.cols == 1 => a.get(i, 0)?,
+                        (Arr::Values(a), Some(j)) => a.get(i, j)?,
+                        (Arr::Col(a, _), None) => a.get(i, (*key)?)?,
+                        (Arr::Row(a, _), None) => a.get((*key)?, i)?,
+                        _ => return None,
+                    }
+                }
+                // as Node::Cmp compares
+                Ready::Holds(v, rs) => {
+                    let mut a = v[0].value(k)?;
+                    let mut holds = true;
+                    for (r, x) in rs.iter().zip(&v[1..]) {
+                        let b = x.value(k)?;
+                        holds &= r.holds(a.cmp(b), a.same(b));
+                        a = b;
+                    }
+                    V::I(holds as i64)
+                }
+            };
+            product = Some(match product { None => v, Some(p) => p.mul(v)? });
+        }
+        let term = product?;
+        if FLOATS && !matches!(term, V::F(_)) { return None; }
+        acc = acc.add(term)?;
+    }
+    Some(acc)
+}
+
+/// The terms from `lo` to `hi` where every comparison holds, where that leaves some (not all) out, every read is
+/// inside its array for every k, so leaving a term out leaves out no failure, the comparisons' values are affine in
+/// k without a modulo, and the factors before a comparison are small: a term is multiplied from the left, and
+/// those before its 0 are still multiplied, which past 64 bits would make a float and past the floats fail.
+fn window(ready: &[Ready], lo: i64, hi: i64) -> Option<(i64, i64)> {
+    if !ready.iter().any(|f| matches!(f, Ready::Holds(..))) { return None; }
+    let (mut a, mut b) = (i128::from(lo), i128::from(hi));
+    // at least the magnitude of the product so far, of its numerator and denominator where exact
+    let mut size = 1.0f64;
+    for f in ready {
+        match f {
+            Ready::Fixed(v) => size *= v.size().max(1.0),
+            Ready::Read(arr, key, i, j) => {
+                if let Arr::Values(v) | Arr::Row(v, _) | Arr::Col(v, _) = arr { size *= v.size.max(1.0); }
+                let inside = match (arr, j) {
+                    (Arr::Values(v), None) if v.cols == 1 => i.within(lo, hi, v.rows),
+                    (Arr::Values(v), Some(j)) => i.within(lo, hi, v.rows) && j.within(lo, hi, v.cols),
+                    (Arr::Col(v, _), None) => key.is_some_and(|c| c < v.cols) && i.within(lo, hi, v.rows),
+                    (Arr::Row(v, _), None) => key.is_some_and(|r| r < v.rows) && i.within(lo, hi, v.cols),
+                    _ => false,
+                };
+                if !inside { return None; }
+            }
+            Ready::Holds(v, rs) => {
+                if size >= (1u64 << 62) as f64 || v.iter().any(|p| p.modulo.is_some() || p.value(lo).is_none() || p.value(hi).is_none()) { return None; }
+                for (r, pair) in rs.iter().zip(v.windows(2)) {
+                    // x − y = d·k + c compared with 0
+                    let d = i128::from(pair[0].slope) - i128::from(pair[1].slope);
+                    let c = i128::from(pair[0].offset) - i128::from(pair[1].offset);
+                    let (below, above) = match r {
+                        Rel::Lt => (None, Some(-1)),
+                        Rel::Le => (None, Some(0)),
+                        Rel::Gt => (Some(1), None),
+                        Rel::Ge => (Some(0), None),
+                        Rel::Eq => (Some(0), Some(0)),
+                        Rel::Ne => return None,
+                    };
+                    // d·k + c ≥ t, and d·k + c ≤ t
+                    for (t, at_least) in below.map(|t| (t, true)).into_iter().chain(above.map(|t| (t, false))) {
+                        let n = t - c;
+                        match d.cmp(&0) {
+                            // the same for every k: no bound (each term in the window is compared anyway)
+                            Ordering::Equal => {}
+                            Ordering::Greater if at_least => a = a.max(-(-n).div_euclid(d)),
+                            Ordering::Greater => b = b.min(n.div_euclid(d)),
+                            Ordering::Less if at_least => b = b.min((-n).div_euclid(-d)),
+                            Ordering::Less => a = a.max(-n.div_euclid(-d)),
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let narrower = a > i128::from(lo) || b < i128::from(hi);
+    (narrower && a <= b).then(|| (a as i64, b as i64))
 }
 
 impl Ix {
@@ -573,7 +706,9 @@ impl Compiler<'_> {
                 dim = common(dim, &v.d, v.v.is_zero())?;
                 values.push(V::of(v.v)?);
             }
-            Some((Rc::new(Values { rows: a.rows, cols: a.cols, a: values }), dim.unwrap_or(Dim::ONE)))
+            let exact = values.iter().all(|v| !matches!(v, V::F(_)));
+            let size = values.iter().map(|v| v.size()).fold(0.0, f64::max);
+            Some((Rc::new(Values { rows: a.rows, cols: a.cols, a: values, exact, size }), dim.unwrap_or(Dim::ONE)))
         });
         if let Some(k) = key { self.arrays.insert(k, v.clone()); }
         v
@@ -854,6 +989,7 @@ mod tests {
     fn sum(body: Expr, lo: Expr, hi: Expr) -> Expr { Expr::Sum(Box::new(body), "k".into(), Box::new(lo), Box::new(hi)) }
     fn add(v: Vec<Expr>) -> Expr { Expr::Add(v) }
     fn mul(v: Vec<Expr>) -> Expr { Expr::Mul(v) }
+    fn cmp(v: Vec<Expr>, rs: Vec<Rel>) -> Expr { Expr::Cmp(v, rs) }
     fn vector(v: &[Num]) -> Expr { Expr::Vector(v.iter().map(|n| num(*n)).collect()) }
     fn same(a: &Option<Sc>, b: &Option<Sc>) -> bool {
         match (a, b) {
@@ -879,6 +1015,10 @@ mod tests {
         let fractions: Vec<Num> = (0..n).map(|k| Num::R(Rat::new(k as i128 * 3 - 7, k as i128 % 5 + 2).unwrap())).collect();
         let big: Vec<Num> = (0..n).map(|k| Num::int(i64::MAX as i128 / 3 - k as i128)).collect();
         let (a, b, p, q, g) = (vector(&floats), vector(&others), vector(&padded), vector(&fractions), vector(&big));
+        let m = vector(&(0..n).map(|k| if k < n / 2 { floats[k as usize] } else { fractions[k as usize] }).collect::<Vec<_>>());
+        let w = vector(&(0..n).map(|k| Num::int(if k < 2 { 5_000_000_000 } else { k as i128 })).collect::<Vec<_>>());
+        let h = vector(&(0..n).map(|k| Num::F(if k < 2 { 1e200 } else { k as f64 })).collect::<Vec<_>>());
+        let z = vector(&(0..n + 4).map(|k| Num::F(if k % 2 == 0 { 0.5 } else { -0.5 })).collect::<Vec<_>>());
         let i = || sym("i");
         let bodies = vec![
             // the periodic correlation: mod(k − i, n)
@@ -893,6 +1033,33 @@ mod tests {
             sum(at(a.clone(), add(vec![sym("k"), i()])), int(0), int(5)),
             // a sum in a sum's factor
             sum(mul(vec![at(b.clone(), sym("k")), sum(at(a.clone(), sym("k")), int(0), i())]), int(0), int(3)),
+            // the aperiodic correlation with an indicator: the terms where it's 0 left out
+            sum(mul(vec![cmp(vec![int(0), add(vec![sym("k"), mul(vec![int(-1), i()])]), int(n as i128)], vec![Rel::Le, Rel::Lt]), at(a.clone(), modulo(add(vec![sym("k"), mul(vec![int(-1), i()])]), int(n as i128))), at(b.clone(), sym("k"))]), int(0), int(n as i128 - 1)),
+            // over exact fractions (left out, the zeros would be exact) and over a padded sequence (some exact)
+            sum(mul(vec![cmp(vec![sym("k"), i()], vec![Rel::Ge]), at(q.clone(), sym("k"))]), int(0), int(n as i128 - 1)),
+            sum(mul(vec![at(p.clone(), add(vec![sym("k"), int(n as i128)])), cmp(vec![sym("k"), i()], vec![Rel::Lt]), at(b.clone(), sym("k"))]), int(0), int(n as i128 - 1)),
+            // reads past the end where the indicator is 0: fails both ways
+            sum(mul(vec![cmp(vec![sym("k"), i()], vec![Rel::Le]), at(a.clone(), add(vec![sym("k"), int(n as i128 - 1), mul(vec![int(-1), i()])]))]), int(0), int(n as i128 - 1)),
+            // a slope of −2 and =, >, ≠, and a comparison with a modulo (each term compared, none left out)
+            sum(mul(vec![cmp(vec![mul(vec![int(-2), sym("k")]), mul(vec![int(-1), i()])], vec![Rel::Eq]), at(a.clone(), sym("k"))]), int(0), int(n as i128 - 1)),
+            sum(mul(vec![at(b.clone(), sym("k")), cmp(vec![int(n as i128), mul(vec![int(2), sym("k")]), i()], vec![Rel::Gt, Rel::Ge])]), int(0), int(n as i128 - 1)),
+            sum(mul(vec![cmp(vec![sym("k"), i()], vec![Rel::Ne]), at(a.clone(), sym("k"))]), int(0), int(n as i128 - 1)),
+            sum(mul(vec![cmp(vec![modulo(add(vec![sym("k"), i()]), int(3)), int(0)], vec![Rel::Eq]), at(a.clone(), sym("k"))]), int(0), int(n as i128 - 1)),
+            // floats that cancel to 0 in the window
+            sum(mul(vec![cmp(vec![sym("k"), int(2)], vec![Rel::Lt]), at(z.clone(), add(vec![sym("k"), i()]))]), int(0), int(3)),
+            // a bound from a negative slope: i − k ≤ 2
+            sum(mul(vec![cmp(vec![add(vec![i(), mul(vec![int(-1), sym("k")])]), int(2)], vec![Rel::Le]), at(a.clone(), sym("k"))]), int(0), int(n as i128 - 1)),
+            // a modulus past the end: reads where the indicator is 0 fail both ways
+            sum(mul(vec![cmp(vec![sym("k"), i()], vec![Rel::Lt]), at(a.clone(), modulo(sym("k"), int(n as i128 + 3)))]), int(0), int(n as i128 + 2)),
+            // exact everywhere: left out, the zeros are exact; and with a float factor without k
+            sum(mul(vec![cmp(vec![int(0), add(vec![sym("k"), mul(vec![int(-1), i()])])], vec![Rel::Le]), at(q.clone(), sym("k")), at(q.clone(), modulo(add(vec![sym("k"), mul(vec![int(-1), i()])]), int(n as i128)))]), int(0), int(n as i128 - 1)),
+            sum(mul(vec![num(Num::F(0.1)), cmp(vec![sym("k"), i()], vec![Rel::Gt]), at(q.clone(), sym("k"))]), int(0), int(n as i128 - 1)),
+            // reads before the indicator: in the terms where it's 0 they still run first, past 64 bits a float, past
+            // the floats a failure
+            sum(mul(vec![at(w.clone(), sym("k")), at(w.clone(), sym("k")), cmp(vec![sym("k"), i()], vec![Rel::Ge])]), int(0), int(n as i128 - 1)),
+            sum(mul(vec![at(h.clone(), sym("k")), at(h.clone(), sym("k")), cmp(vec![sym("k"), i()], vec![Rel::Ge])]), int(0), int(n as i128 - 1)),
+            // exact values in the window, floats outside: the float zeros left out would make the sum a float
+            sum(mul(vec![cmp(vec![sym("k"), i()], vec![Rel::Ge]), at(m.clone(), sym("k"))]), int(0), int(n as i128 - 1)),
         ];
         let units = crate::units::Units::default();
         for (number, body) in bodies.iter().enumerate() {
