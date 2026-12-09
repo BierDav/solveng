@@ -175,6 +175,35 @@ fn an_aperiodic_correlation_with_extremes_in_its_bounds_is_fast() {
 }
 
 #[test]
+fn an_aperiodic_correlation_with_an_indicator_is_fast() {
+    // the same lags as a periodic sum with an indicator for the overlap: S[s] = Σ (0 ≤ k − s + N − 1 < N)
+    // a[(k − s + N − 1) mod N] b[k] over all k, of exact chips and of float samples
+    let n = 496;
+    let ((va, a), (vb, b)) = (chips(n, 5), chips(n, 6));
+    let mut env = Env::default();
+    ok(&mut env, &format!("N := {n}"));
+    ok(&mut env, &format!("a := {va}"));
+    ok(&mut env, &format!("b := {vb}"));
+    ok(&mut env, "f := a / sqrt(N)");
+    ok(&mut env, "s := 0..2 N - 2");
+    let start = Instant::now();
+    ok(&mut env, "S[s] := sum_(k=0)^(N - 1) (0 <= k - s + N - 1 < N) a[mod(k - s + N - 1, N)] b[k]");
+    ok(&mut env, "F[s] := sum_(k=0)^(N - 1) (0 <= k - s + N - 1 < N) f[mod(k - s + N - 1, N)] b[k]");
+    let took = start.elapsed();
+    // about 150 ms in a debug build (12 ms in release); term by term it took 0.6 s
+    assert!(took < Duration::from_millis(450), "{took:?}");
+    let n = n as i64;
+    let want: Vec<f64> = (0..2 * n - 1).map(|s| {
+        let sigma = s - n + 1;
+        (sigma.max(0)..n + sigma.min(0)).map(|k| a[(k - sigma) as usize] * b[k as usize]).sum()
+    }).collect();
+    assert!(close(&nums(&env, "S"), &want));
+    assert!(elements(&env.vars["S"].expr).iter().all(|e| matches!(e, Expr::C(v) if v.v.is_exact())));
+    let scaled: Vec<f64> = want.iter().map(|x| x / (n as f64).sqrt()).collect();
+    assert!(close(&nums(&env, "F"), &scaled));
+}
+
+#[test]
 fn a_function_in_a_sum_of_an_element_definition_is_fast() {
     // find_pairs: T[l, w] are the periodic correlations of every pair of 6 columns of ±1 chips (31 lags + 1), and
     // P[p, q] := (p ≠ q)(Σ g(T[l, 6 p + q])^2 = 0) with a polynomial g. The sum (32 terms, short enough to be
@@ -416,6 +445,9 @@ fn direct_elements_agree_with_the_symbolic_calculation() {
         "sum_(k=0)^3 A[mod(k + i, 2), mod(k, 3)] v[mod(7 - k, 8)]", "sum_(k=0)^1 A[:, mod(i, 3)][k] (i + 1)",
         "sum_(k=0)^2 A[:, k][mod(i, 2)]", "sum_(k=0)^3 v[mod(3 - 2 k + i, 8)] L[k] / [1 m]", "sum_(k=0)^(i - 1) v[i - 1 - k] / 3",
         "sum_(k=0)^7 v[mod(k - i, 8)] v[k] / 7 + sum_(k=0)^3 2 v[2 k] / 5",
+        // with indicators, as loops over where they hold
+        "sum_(k=0)^7 (0 <= k - i + 3 < 5) v[mod(k - i, 8)] v[k]", "sum_(k=0)^7 (2 k >= i) (k != 3) v[k] / sqrt(2)",
+        "sum_(k=0)^7 (i - k <= 2) L[k] / [1 m] (k < 6)",
     ] {
         ok(&mut env, &format!("x[i] := {body}"));
         ok(&mut env, &format!("F(i) := {body}"));
