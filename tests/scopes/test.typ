@@ -55,14 +55,15 @@ $z := g(3) =>$ #expect("z", 5)
 ]
 #expect("nested", 4) #undefined("private")
 
-// clearing goes back to the worksheet's start, the outer definitions included for inherit and shared; the parent
-// keeps what was cleared
+// shared writes a clear back to the parent like any other change; clearing goes back to the worksheet's start, the
+// outer definitions included for inherit and shared
+$"gone" := 5$
 #mathscope(scope: "shared")[
-  #clear("x")
-  #undefined("x")
+  #clear("gone")
+  #undefined("gone")
   $"retained" := 6$
 ]
-#expect("x", 12) #expect("retained", 6)
+#undefined("gone") #expect("x", 12) #expect("retained", 6)
 #mathscope(scope: "shared")[#math(clear-at: heading)[
   = First
   $"discarded" := 1$
