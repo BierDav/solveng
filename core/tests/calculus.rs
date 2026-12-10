@@ -434,6 +434,34 @@ fn signal_integrals_are_exact_piecewise() {
 }
 
 #[test]
+fn constant_factors_scale_a_multiplied_out_product_once() {
+    // the constants of a product whose varying factors multiply out (or integrate by parts) count once
+    for integrand in ["3 (x + 1) x", "a * (x + 1) * x", "-2/5 (x - 2)^3 (x + 1)", "4 (2 x + 1) cos(3 x)"] {
+        let mut env = Env::default();
+        run(&mut env, &format!("F(x) := ∫ {integrand} dif x"));
+        run(&mut env, &format!("g(x) := {integrand}"));
+        let out = run(&mut env, "dif / (dif x) F(x) - g(x) -> simplify");
+        assert_eq!(out.result.as_deref(), Some(r#""0""#), "{integrand}");
+    }
+    for (source, expected) in [
+        ("integral_0^1 3 (1 + t) t dif t ->", r#"frac("5", "2")"#),
+        ("integral_(-2)^2 3 tri(t) t^2 dif t ->", r#"frac("1", "2")"#),
+        ("integral_(-1)^1 4 tri(4 t) t^2 dif t ->", r#"frac("1", "96")"#),
+    ] {
+        assert_eq!(run(&mut Env::default(), source).result.as_deref(), Some(expected), "{source}");
+    }
+    // a scaled pulse with a cosine: ∫ 4 tri(4t) cos(2π f t) dt = sinc²(f/4), sinc(u) = sin(πu)/(πu)
+    for f in [0.5, 1.3, 2.0, 3.7] {
+        let mut env = Env::default();
+        run(&mut env, &format!("y := integrate(4 tri(4 t) cos(2 pi {f} t), t, -1, 1) =>"));
+        let u = std::f64::consts::PI * f / 4.0;
+        let want = (u.sin() / u).powi(2);
+        let got = value(&env.vars["y"].expr).unwrap().v.f();
+        assert!((got - want).abs() < 1e-9, "f = {f}: {got} vs {want}");
+    }
+}
+
+#[test]
 fn quadrature_controls_global_error_at_endpoints_and_oscillatory_tails() {
     use solveng_core::calculus::quadrature;
     let check = |f: &dyn Fn(f64) -> f64, lo, hi, expected: f64| {

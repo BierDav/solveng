@@ -223,7 +223,8 @@ fn primitive(e: &Expr, x: &str, nonzero: &mut Vec<Expr>) -> Option<Expr> {
             let (constant, varying): (Vec<_>, Vec<_>) = fs.iter().cloned().partition(|f| !f.has(x));
             let found = match varying.as_slice() {
                 [one] => primitive(one, x, nonzero),
-                _ => expanded(e, x, nonzero).or_else(|| by_parts(&varying, x, nonzero)),
+                // the constant factors multiply the result below, so they stay out of the expansion
+                _ => expanded(&mul(varying.clone()), x, nonzero).or_else(|| by_parts(&varying, x, nonzero)),
             };
             Some(mul(vec![mul(constant), found?]))
         }
