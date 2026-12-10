@@ -2,6 +2,7 @@
 #import "/tests/util.typ": expect, passes, undefined
 #import operations: rect, tri, sgn, diff
 #import modifiers: solve
+#import constants: pi
 #set page(width: 18cm, height: auto)
 #show: math
 $f(t) := rect(t) ⋅ tri(t) * sgn(t)$
@@ -17,6 +18,9 @@ $rect(t) + 2 rect(t) ->$
 #passes() #undefined("a") #undefined("b")
 $"area" := integral_(-2)^2 rect(t) dif t =>$
 #passes() #expect("area", 1)
+// A scaled pulse times a cosine counts its factor once: ∫ 4 tri(4t) cos(2π f t) dt = sinc²(f/4).
+$"spectrum" := integral_(-1)^1 4 tri(4 t) cos(2 pi 1.3 t) dif t =>$
+#passes() #expect("spectrum", calc.pow(calc.sin(calc.pi * 0.325) / (calc.pi * 0.325), 2))
 #graph($rect(t) \ tri(t) \ sgn(t)$, x-range: (-2, 2), mark: ())
 
 // Both derivative spellings are valid, including automatic ranges.
