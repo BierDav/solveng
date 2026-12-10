@@ -1,2 +1,2 @@
-#import "@preview/solveng:3.2.0": *
+#import "@preview/solveng:3.2.1": *
 Hello
